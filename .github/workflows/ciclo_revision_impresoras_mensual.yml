@@ -2,8 +2,9 @@ name: Generar Ciclo de Revisión Mensual de Impresoras
 
 on:
   schedule:
-    # Se ejecuta el día 1 de cada mes a las 11:00 UTC (08:00 AM Chile Continental)
-    - cron: '0 11 1 * *'
+    # Se ejecuta el día 1 de cada mes a las 11:25 UTC (08:25 AM Chile Continental)
+    # Se desfasa el minuto para evitar colisiones y congestión en GitHub Actions
+    - cron: '25 11 1 * *'
   workflow_dispatch: # Permite ejecución manual con un botón en GitHub
 
 jobs:
@@ -26,9 +27,12 @@ jobs:
 
       - name: Ejecutar comando de creación
         env:
-          # Secretos configurados en el repositorio de GitHub (Settings > Secrets and variables > Actions)
-          DATABASE_URL: ${{ secrets.DATABASE_URL }}
-          SECRET_KEY: ${{ secrets.SECRET_KEY }}
           DJANGO_SETTINGS_MODULE: 'core.settings.production'
+          SECRET_KEY: ${{ secrets.SECRET_KEY }}
+          DB_NAME: ${{ secrets.DB_NAME }}
+          DB_USER: ${{ secrets.DB_USER }}
+          DB_PASSWORD: ${{ secrets.DB_PASSWORD }}
+          DB_HOST: ${{ secrets.DB_HOST }}
+          DB_PORT: ${{ secrets.DB_PORT }}
         run: |
           python manage.py generar_ciclo_revision_impresoras
