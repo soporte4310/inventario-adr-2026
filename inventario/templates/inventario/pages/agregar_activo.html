@@ -37,21 +37,44 @@
 
             {% if messages %}
                 {% for message in messages %}
-                    <div class="alert alert-{{ message.tags }} alert-dismissible fade show shadow-sm" role="alert">
+                    <div class="alert alert-{% if message.tags == 'error' %}danger{% else %}{{ message.tags }}{% endif %} alert-dismissible fade show shadow-sm" role="alert">
                         {{ message }}
                         <button type="button" class="close" data-dismiss="alert" aria-label="Close">
-                            <span aria-hidden="true">&times;</span>
+                            <span aria-hidden="true">×</span>
                         </button>
                     </div>
                 {% endfor %}
             {% endif %}
 
-            {% if form.non_field_errors %}
+            <!-- Resumen visible ante cualquier error de Activo, Catálogo o Impresora -->
+            {% if form.errors or impresora_form.errors or catalogo_form.errors %}
                 <div class="alert alert-danger shadow-sm border-left-danger">
-                    <h6 class="font-weight-bold"><i class="fas fa-exclamation-triangle"></i> Revisa lo siguiente:</h6>
-                    <ul class="mb-0">
+                    <h6 class="font-weight-bold mb-2">
+                        <i class="fas fa-exclamation-triangle mr-1"></i> Por favor corrige los siguientes campos:
+                    </h6>
+                    <ul class="mb-0 pl-3">
+                        {% for field in form %}
+                            {% for error in field.errors %}
+                                <li><strong>{{ field.label }}:</strong> {{ error }}</li>
+                            {% endfor %}
+                        {% endfor %}
                         {% for error in form.non_field_errors %}
                             <li>{{ error }}</li>
+                        {% endfor %}
+
+                        {% for field in impresora_form %}
+                            {% for error in field.errors %}
+                                <li><strong>Impresora ({{ field.label }}):</strong> {{ error }}</li>
+                            {% endfor %}
+                        {% endfor %}
+                        {% for error in impresora_form.non_field_errors %}
+                            <li><strong>Impresora:</strong> {{ error }}</li>
+                        {% endfor %}
+
+                        {% for field in catalogo_form %}
+                            {% for error in field.errors %}
+                                <li><strong>Catálogo ({{ field.label }}):</strong> {{ error }}</li>
+                            {% endfor %}
                         {% endfor %}
                     </ul>
                 </div>
@@ -176,6 +199,7 @@
                             <div class="col-md-5 mb-3">
                                 <label class="font-weight-bold">{{ impresora_form.rango_impresiones.label }}</label>
                                 {{ impresora_form.rango_impresiones }}
+                                {% if impresora_form.rango_impresiones.errors %}<div class="text-danger small mt-1">{{ impresora_form.rango_impresiones.errors.0 }}</div>{% endif %}
                                 <small class="form-text text-muted">{{ impresora_form.rango_impresiones.help_text }}</small>
                             </div>
                             <div class="col-md-3 mb-3 d-flex align-items-center pt-3">
@@ -262,10 +286,12 @@
                             <div class="col-md-3 mb-3">
                                 <label class="font-weight-bold">{{ form.ip.label }}</label>
                                 {{ form.ip }}
+                                {% if form.ip.errors %}<div class="text-danger small mt-1">{{ form.ip.errors.0 }}</div>{% endif %}
                             </div>
                             <div class="col-md-3 mb-3">
                                 <label class="font-weight-bold">{{ form.mac.label }}</label>
                                 {{ form.mac }}
+                                {% if form.mac.errors %}<div class="text-danger small mt-1">{{ form.mac.errors.0 }}</div>{% endif %}
                             </div>
                         </div>
                     </div>
@@ -477,34 +503,38 @@
     });
 
     function toggleImpresoraSection() {
-        const urlParams = new URLSearchParams(window.location.search);
-        const categoriaUrl = (urlParams.get('categoria_nombre') || '').toUpperCase();
-        
-        // Obtener texto de categoría si se crea un catálogo nuevo
-        const categoriaSelect = ($('#id_categoria option:selected').text() || '').toUpperCase();
-        
-        // Obtener texto del catálogo seleccionado si ya existe
-        const catalogoSelect = ($('#id_catalogo option:selected').text() || '').toUpperCase();
-        const creandoNuevoCatalogo = $('#id_crear_nuevo_catalogo').val() === 'true';
+            const urlParams = new URLSearchParams(window.location.search);
+            const categoriaUrl = (urlParams.get('categoria_nombre') || '').toUpperCase();
+            
+            const categoriaSelect = ($('#id_categoria option:selected').text() || '').toUpperCase();
+            const catalogoSelect = ($('#id_catalogo option:selected').text() || '').toUpperCase();
+            const creandoNuevoCatalogo = $('#id_crear_nuevo_catalogo').val() === 'true';
 
-        const esImpresora = categoriaUrl.includes('IMPRESORA') || 
-                            categoriaUrl.includes('MULTIFUNCIONAL') ||
-                            (creandoNuevoCatalogo && (categoriaSelect.includes('IMPRESORA') || categoriaSelect.includes('MULTIFUNCIONAL'))) ||
-                            (!creandoNuevoCatalogo && (catalogoSelect.includes('IMPRESORA') || catalogoSelect.includes('MULTIFUNCIONAL')));
+            // Si el formulario ya rebotó con errores de impresora, forzar mostrar la sección
+            const tieneErroresImpresora = {% if impresora_form.errors %}true{% else %}false{% endif %};
 
-        if (esImpresora) {
-            $('#section-impresora').fadeIn();
-        } else {
-            $('#section-impresora').hide();
+            const esImpresora = tieneErroresImpresora ||
+                                categoriaUrl.includes('IMPRESORA') || 
+                                categoriaUrl.includes('MULTIFUNCIONAL') ||
+                                categoriaUrl.includes('PLOTTER') ||
+                                (creandoNuevoCatalogo && (categoriaSelect.includes('IMPRESORA') || categoriaSelect.includes('MULTIFUNCIONAL') || categoriaSelect.includes('PLOTTER'))) ||
+                                (!creandoNuevoCatalogo && (catalogoSelect.includes('IMPRESORA') || catalogoSelect.includes('MULTIFUNCIONAL') || catalogoSelect.includes('PLOTTER')));
+
+            if (esImpresora) {
+                $('#section-impresora').show();
+            } else {
+                $('#section-impresora').hide();
+            }
         }
-    }
 
-    // Ejecutar al cargar y al cambiar selecciones
-    toggleImpresoraSection();
-    $('#id_categoria, #id_catalogo').change(toggleImpresoraSection);
-    $('#btn-toggle-catalogo, #btn-cancelar-catalogo').click(function() {
-        setTimeout(toggleImpresoraSection, 50);
-    });
+        // Ejecutar al cargar la página
+        toggleImpresoraSection();
+
+        // Escuchar tanto el evento change como el evento select2:select
+        $('#id_categoria, #id_catalogo').on('change select2:select', toggleImpresoraSection);
+        $('#btn-toggle-catalogo, #btn-cancelar-catalogo').click(function() {
+            setTimeout(toggleImpresoraSection, 50);
+        });
 </script>
 
 {% endblock %}

@@ -4,6 +4,10 @@ from django.urls import path, include
 from django.conf import settings
 from django.conf.urls.static import static
 from django.views.generic.base import RedirectView
+from django.http import JsonResponse
+
+def health_check(request):
+    return JsonResponse({"status": "ok"}, status=200)
 
 urlpatterns = [
     path('', include('portal.urls')),
@@ -22,6 +26,8 @@ urlpatterns = [
     path('soporte/', include('soporte.urls')),
     # Django Debug Toolbar
     path("__debug__/", include("debug_toolbar.urls")),
+    # Endpoint para Cron-Job (para mantener despierta la instancia en Render)
+    path('health/', health_check, name='health_check'),
 ]
 
 

@@ -357,7 +357,7 @@ class CrearActivoView(LoginRequiredMixin, PermissionRequiredMixin, CreateView):
         crear_nuevo = request.POST.get('crear_nuevo_catalogo') == 'true'
         
         with transaction.atomic():
-            # 1. Catálogo Inline
+            # 1. Catálogo Inline si aplica
             if crear_nuevo:
                 catalogo_form = CatalogoForm(request.POST, request.FILES)
                 if catalogo_form.is_valid():
@@ -366,11 +366,12 @@ class CrearActivoView(LoginRequiredMixin, PermissionRequiredMixin, CreateView):
                     data_activo['catalogo'] = nuevo_catalogo.id
                     form = ActivoForm(data_activo, request.FILES)
                 else:
+                    messages.error(request, f"Error en catálogo: {catalogo_form.errors.as_text()}")
                     return self.render_to_response(
                         self.get_context_data(form=form, catalogo_form=catalogo_form, impresora_form=impresora_form)
                     )
 
-            # 2. Validación de Activo
+            # 2. Validación del Activo principal
             if form.is_valid():
                 activo_instancia = form.save(commit=False)
                 activo_instancia.creado_por = request.user
@@ -385,8 +386,8 @@ class CrearActivoView(LoginRequiredMixin, PermissionRequiredMixin, CreateView):
                         impresora_instancia.activo = activo_instancia
                         impresora_instancia.save()
                     else:
-                        # Si fallan los campos de impresora, rollback automático
                         transaction.set_rollback(True)
+                        messages.error(request, f"Error en formulario de impresora: {impresora_form.errors.as_text()}")
                         return self.render_to_response(
                             self.get_context_data(form=form, impresora_form=impresora_form)
                         )
@@ -394,7 +395,11 @@ class CrearActivoView(LoginRequiredMixin, PermissionRequiredMixin, CreateView):
                 messages.success(self.request, f"Activo '{activo_instancia}' registrado correctamente.")
                 return redirect(self.get_success_url())
 
-        return self.form_invalid(form)
+        # Si form.is_valid() falla
+        messages.error(request, f"No se pudo registrar el activo. Errores: {form.errors.as_text()}")
+        return self.render_to_response(
+            self.get_context_data(form=form, impresora_form=impresora_form)
+        )
 
     def form_valid(self, form):
         # 1. Asignamos el usuario autenticado
