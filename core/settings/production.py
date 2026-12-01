@@ -1,7 +1,5 @@
-"""
-Ajustes para producción: MySQL, Cloudinary y SendGrid.
-"""
 from .base import *
+import cloudinary
 
 DEBUG = False
 
@@ -12,10 +10,6 @@ if RENDER_EXTERNAL_HOSTNAME:
     ALLOWED_HOSTS.append(RENDER_EXTERNAL_HOSTNAME)
     CSRF_TRUSTED_ORIGINS = [f'https://{RENDER_EXTERNAL_HOSTNAME}', 'https://*.onrender.com']
 
-# Render termina el HTTPS en su proxy y nos reenvía la conexión como HTTP
-# simple; sin esto, request.is_secure() da False aunque el visitante esté
-# en https://, lo que puede derivar en fallos de CSRF/cookies intermitentes
-# (el error típico que reportó Emilio: "La verificación CSRF ha fallado").
 SECURE_PROXY_SSL_HEADER = ('HTTP_X_FORWARDED_PROTO', 'https')
 SESSION_COOKIE_SECURE = True
 CSRF_COOKIE_SECURE = True
@@ -33,33 +27,32 @@ DATABASES = {
     }
 }
 
-# 2. Almacenamiento (Cloudinary + WhiteNoise)
-import cloudinary
+# Requerido por cloudinary.uploader.destroy() en la lógica de videos
 cloudinary.config(
-    cloud_name=config('CLOUDINARY_CLOUD_NAME').strip(),
-    api_key=config('CLOUDINARY_API_KEY').strip(),
-    api_secret=config('CLOUDINARY_API_SECRET').strip(),
+    cloud_name=config('CLOUDINARY_CLOUD_NAME', default='').strip(),
+    api_key=config('CLOUDINARY_API_KEY', default='').strip(),
+    api_secret=config('CLOUDINARY_API_SECRET', default='').strip(),
     secure=True
 )
+
+# Requerido por django-cloudinary-storage para FileField / ImageField
+CLOUDINARY_STORAGE = {
+    'CLOUD_NAME': config('CLOUDINARY_CLOUD_NAME', default='').strip(),
+    'API_KEY': config('CLOUDINARY_API_KEY', default='').strip(),
+    'API_SECRET': config('CLOUDINARY_API_SECRET', default='').strip(),
+}
 
 STORAGES = {
     "default": {
         "BACKEND": "cloudinary_storage.storage.MediaCloudinaryStorage",
     },
     "staticfiles": {
-        # WhiteNoise es mejor para servir estáticos en Render
         "BACKEND": "whitenoise.storage.CompressedManifestStaticFilesStorage",
     },
 }
 
-CLOUDINARY_STORAGE = {
-    'CLOUD_NAME': config('CLOUDINARY_CLOUD_NAME').strip(),
-    'API_KEY': config('CLOUDINARY_API_KEY').strip(),
-    'API_SECRET': config('CLOUDINARY_API_SECRET').strip(),
-}
-
-# 3. Email (SendGrid HTTP API)
-_sendgrid_key = config('SENDGRID_API_KEY', default='')
+# 3. Email (SendGrid HTTP API con fallback SMTP)
+_sendgrid_key = config('SENDGRID_API_KEY', default='').strip()
 if _sendgrid_key:
     EMAIL_BACKEND = 'core.sendgrid_backend.SendGridHTTPBackend'
     DEFAULT_FROM_EMAIL = config('EMAIL_FROM', default='soporte4310@gmail.com')
@@ -69,7 +62,8 @@ else:
     EMAIL_PORT = 587
     EMAIL_USE_TLS = True
     EMAIL_HOST_USER = config('EMAIL_HOST_USER', default='soporte4310@gmail.com')
-    EMAIL_HOST_PASSWORD = config('EMAIL_HOST_PASSWORD')
+    # Se agrega default='' para que no falle si se inicializa fuera del servidor de correos
+    EMAIL_HOST_PASSWORD = config('EMAIL_HOST_PASSWORD', default='')
     DEFAULT_FROM_EMAIL = EMAIL_HOST_USER
 
 SERVER_EMAIL = DEFAULT_FROM_EMAIL
@@ -79,7 +73,7 @@ _email_recipients_env = config('EMAIL_RECIPIENTS', default='')
 if _email_recipients_env:
     EMAIL_RECIPIENTS = [email.strip() for email in _email_recipients_env.split(',')]
 else:
-    EMAIL_RECIPIENTS = ['wtapia@inacap.cl', 'hleris@inacap.cl'] # Fallback institucional
+    EMAIL_RECIPIENTS = ['wtapia@inacap.cl', 'hleris@inacap.cl']
 
 # 4. Logging de Producción
 LOGGING = {
