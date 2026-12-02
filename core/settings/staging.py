@@ -42,9 +42,9 @@ DATABASES = {
 import cloudinary
 
 cloudinary.config(
-    cloud_name=config('CLOUDINARY_CLOUD_NAME').strip(),
-    api_key=config('CLOUDINARY_API_KEY').strip(),
-    api_secret=config('CLOUDINARY_API_SECRET').strip(),
+    cloud_name=config('CLOUDINARY_CLOUD_NAME', default='').strip(),
+    api_key=config('CLOUDINARY_API_KEY', default='').strip(),
+    api_secret=config('CLOUDINARY_API_SECRET', default='').strip(),
     secure=True,
 )
 
@@ -53,26 +53,23 @@ STORAGES = {
         "BACKEND": "cloudinary_storage.storage.MediaCloudinaryStorage",
     },
     "staticfiles": {
-        # CompressedStaticFilesStorage no exige el manifiesto que sí pide
-        # CompressedManifestStaticFilesStorage: si falta un archivo estático,
-        # staging arranca igual en vez de caerse en el build.
         "BACKEND": "whitenoise.storage.CompressedStaticFilesStorage",
     },
 }
 
 CLOUDINARY_STORAGE = {
-    'CLOUD_NAME': config('CLOUDINARY_CLOUD_NAME').strip(),
-    'API_KEY': config('CLOUDINARY_API_KEY').strip(),
-    'API_SECRET': config('CLOUDINARY_API_SECRET').strip(),
+    'CLOUD_NAME': config('CLOUDINARY_CLOUD_NAME', default='').strip(),
+    'API_KEY': config('CLOUDINARY_API_KEY', default='').strip(),
+    'API_SECRET': config('CLOUDINARY_API_SECRET', default='').strip(),
 }
 
-# 4. Correo (Mailtrap). Captura los mensajes; no llegan a destinatarios reales.
+# 4. Correo (Mailtrap)
 EMAIL_BACKEND = 'django.core.mail.backends.smtp.EmailBackend'
 EMAIL_HOST = config('MAILTRAP_HOST', default='sandbox.smtp.mailtrap.io')
 EMAIL_PORT = config('MAILTRAP_PORT', default=2525, cast=int)
-EMAIL_HOST_USER = config('MAILTRAP_USER')
-EMAIL_HOST_PASSWORD = config('MAILTRAP_PASSWORD')
-EMAIL_USE_TLS = True 
+EMAIL_HOST_USER = config('MAILTRAP_USER', default='')
+EMAIL_HOST_PASSWORD = config('MAILTRAP_PASSWORD', default='')
+EMAIL_USE_TLS = True
 
 DEFAULT_FROM_EMAIL = config('EMAIL_FROM', default='soporte4310staging@gmail.com') #Mail oficial de staging
 SERVER_EMAIL = DEFAULT_FROM_EMAIL
