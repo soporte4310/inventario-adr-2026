@@ -1,0 +1,38 @@
+name: Generar Ciclo de Revisión Mensual de Impresoras
+
+on:
+  schedule:
+    # Se ejecuta el día 1 de cada mes a las 11:25 UTC (08:25 AM Chile Continental)
+    # Se desfasa el minuto para evitar colisiones y congestión en GitHub Actions
+    - cron: '25 11 1 * *'
+  workflow_dispatch: # Permite ejecución manual con un botón en GitHub
+
+jobs:
+  crear-ciclo:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout del repositorio
+        uses: actions/checkout@v4
+
+      - name: Configurar Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+          cache: 'pip'
+
+      - name: Instalar dependencias
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+
+      - name: Ejecutar comando de creación
+        env:
+          DJANGO_SETTINGS_MODULE: 'core.settings.production'
+          SECRET_KEY: ${{ secrets.SECRET_KEY }}
+          DB_NAME: ${{ secrets.DB_NAME }}
+          DB_USER: ${{ secrets.DB_USER }}
+          DB_PASSWORD: ${{ secrets.DB_PASSWORD }}
+          DB_HOST: ${{ secrets.DB_HOST }}
+          DB_PORT: ${{ secrets.DB_PORT }}
+        run: |
+          python manage.py generar_ciclo_revision_impresoras

@@ -37,21 +37,44 @@
 
             {% if messages %}
                 {% for message in messages %}
-                    <div class="alert alert-{{ message.tags }} alert-dismissible fade show shadow-sm" role="alert">
+                    <div class="alert alert-{% if message.tags == 'error' %}danger{% else %}{{ message.tags }}{% endif %} alert-dismissible fade show shadow-sm" role="alert">
                         {{ message }}
                         <button type="button" class="close" data-dismiss="alert" aria-label="Close">
-                            <span aria-hidden="true">&times;</span>
+                            <span aria-hidden="true">×</span>
                         </button>
                     </div>
                 {% endfor %}
             {% endif %}
 
-            {% if form.non_field_errors %}
+            <!-- Resumen visible ante cualquier error de Activo, Catálogo o Impresora -->
+            {% if form.errors or impresora_form.errors or catalogo_form.errors %}
                 <div class="alert alert-danger shadow-sm border-left-danger">
-                    <h6 class="font-weight-bold"><i class="fas fa-exclamation-triangle"></i> Revisa lo siguiente:</h6>
-                    <ul class="mb-0">
+                    <h6 class="font-weight-bold mb-2">
+                        <i class="fas fa-exclamation-triangle mr-1"></i> Por favor corrige los siguientes campos:
+                    </h6>
+                    <ul class="mb-0 pl-3">
+                        {% for field in form %}
+                            {% for error in field.errors %}
+                                <li><strong>{{ field.label }}:</strong> {{ error }}</li>
+                            {% endfor %}
+                        {% endfor %}
                         {% for error in form.non_field_errors %}
                             <li>{{ error }}</li>
+                        {% endfor %}
+
+                        {% for field in impresora_form %}
+                            {% for error in field.errors %}
+                                <li><strong>Impresora ({{ field.label }}):</strong> {{ error }}</li>
+                            {% endfor %}
+                        {% endfor %}
+                        {% for error in impresora_form.non_field_errors %}
+                            <li><strong>Impresora:</strong> {{ error }}</li>
+                        {% endfor %}
+
+                        {% for field in catalogo_form %}
+                            {% for error in field.errors %}
+                                <li><strong>Catálogo ({{ field.label }}):</strong> {{ error }}</li>
+                            {% endfor %}
                         {% endfor %}
                     </ul>
                 </div>
@@ -159,6 +182,42 @@
                     </div>
                 </div>
 
+                <!-- SECCIÓN EXTENDIDA: IMPRESORAS (Oculta por defecto) -->
+                <div id="section-impresora" class="card shadow-sm border-0 mb-4" style="display: none;">
+                    <div class="card-header bg-white border-bottom-0 pt-4 pb-0">
+                        <h6 class="text-uppercase text-muted font-weight-bold mb-0">
+                            <i class="fas fa-print mr-1"></i> Información Extendida: Impresión
+                        </h6>
+                    </div>
+                    <div class="card-body">
+                        <div class="row">
+                            <div class="col-md-4 mb-3">
+                                <label class="font-weight-bold">{{ impresora_form.tipo_impresion.label }}</label>
+                                {{ impresora_form.tipo_impresion }}
+                                {% if impresora_form.tipo_impresion.errors %}<div class="text-danger small mt-1">{{ impresora_form.tipo_impresion.errors.0 }}</div>{% endif %}
+                            </div>
+                            <div class="col-md-5 mb-3">
+                                <label class="font-weight-bold">{{ impresora_form.rango_impresiones.label }}</label>
+                                {{ impresora_form.rango_impresiones }}
+                                {% if impresora_form.rango_impresiones.errors %}<div class="text-danger small mt-1">{{ impresora_form.rango_impresiones.errors.0 }}</div>{% endif %}
+                                <small class="form-text text-muted">{{ impresora_form.rango_impresiones.help_text }}</small>
+                            </div>
+                            <div class="col-md-3 mb-3 d-flex align-items-center pt-3">
+                                <div class="custom-control custom-switch">
+                                    {{ impresora_form.es_multifuncional }}
+                                    <label class="font-weight-bold ml-2" for="{{ impresora_form.es_multifuncional.id_for_label }}">
+                                        {{ impresora_form.es_multifuncional.label }}
+                                    </label>
+                                </div>
+                            </div>
+                            <div class="col-12 mb-2">
+                                <label class="font-weight-bold">{{ impresora_form.observaciones.label }}</label>
+                                {{ impresora_form.observaciones }}
+                            </div>
+                        </div>
+                    </div>
+                </div>
+
                 <!-- SECCIÓN 2: NÚMEROS DE SERIE Y PLACAS -->
                 <div class="card shadow-sm border-0 mb-4">
                     <div class="card-header bg-white border-bottom-0 pt-4 pb-0">
@@ -183,6 +242,18 @@
                                 {{ form.bdo }}
                                 {% if form.bdo.errors %}<div class="text-danger small mt-1">{{ form.bdo.errors.0 }}</div>{% endif %}
                                 <small class="form-text text-muted">Acepta formato corto (Ej. 11180)</small>
+                            </div>
+
+                            <div class="col-md-4 mb-3">
+                                <label class="font-weight-bold">{{ form.codigo_externo.label }}</label>
+                                {{ form.codigo_externo }}
+                                <small class="form-text text-muted">Ej: Código de placa SONDA</small>
+                            </div>
+                            <div class="col-md-4 mb-3 d-flex align-items-center pt-3">
+                                <div class="custom-control custom-switch">
+                                    {{ form.es_externo }}
+                                    <label class="font-weight-bold ml-2" for="{{ form.es_externo.id_for_label }}">{{ form.es_externo.label }}</label>
+                                </div>
                             </div>
                         </div>
                     </div>
@@ -211,6 +282,16 @@
                                 <label class="font-weight-bold">{{ form.tipo_uso.label }}</label>
                                 {{ form.tipo_uso }}
                                 {% if form.tipo_uso.errors %}<div class="text-danger small mt-1">{{ form.tipo_uso.errors.0 }}</div>{% endif %}
+                            </div>
+                            <div class="col-md-3 mb-3">
+                                <label class="font-weight-bold">{{ form.ip.label }}</label>
+                                {{ form.ip }}
+                                {% if form.ip.errors %}<div class="text-danger small mt-1">{{ form.ip.errors.0 }}</div>{% endif %}
+                            </div>
+                            <div class="col-md-3 mb-3">
+                                <label class="font-weight-bold">{{ form.mac.label }}</label>
+                                {{ form.mac }}
+                                {% if form.mac.errors %}<div class="text-danger small mt-1">{{ form.mac.errors.0 }}</div>{% endif %}
                             </div>
                         </div>
                     </div>
@@ -420,6 +501,40 @@
             setTimeout(toggleProyectorSection, 50); 
         });
     });
+
+    function toggleImpresoraSection() {
+            const urlParams = new URLSearchParams(window.location.search);
+            const categoriaUrl = (urlParams.get('categoria_nombre') || '').toUpperCase();
+            
+            const categoriaSelect = ($('#id_categoria option:selected').text() || '').toUpperCase();
+            const catalogoSelect = ($('#id_catalogo option:selected').text() || '').toUpperCase();
+            const creandoNuevoCatalogo = $('#id_crear_nuevo_catalogo').val() === 'true';
+
+            // Si el formulario ya rebotó con errores de impresora, forzar mostrar la sección
+            const tieneErroresImpresora = {% if impresora_form.errors %}true{% else %}false{% endif %};
+
+            const esImpresora = tieneErroresImpresora ||
+                                categoriaUrl.includes('IMPRESORA') || 
+                                categoriaUrl.includes('MULTIFUNCIONAL') ||
+                                categoriaUrl.includes('PLOTTER') ||
+                                (creandoNuevoCatalogo && (categoriaSelect.includes('IMPRESORA') || categoriaSelect.includes('MULTIFUNCIONAL') || categoriaSelect.includes('PLOTTER'))) ||
+                                (!creandoNuevoCatalogo && (catalogoSelect.includes('IMPRESORA') || catalogoSelect.includes('MULTIFUNCIONAL') || catalogoSelect.includes('PLOTTER')));
+
+            if (esImpresora) {
+                $('#section-impresora').show();
+            } else {
+                $('#section-impresora').hide();
+            }
+        }
+
+        // Ejecutar al cargar la página
+        toggleImpresoraSection();
+
+        // Escuchar tanto el evento change como el evento select2:select
+        $('#id_categoria, #id_catalogo').on('change select2:select', toggleImpresoraSection);
+        $('#btn-toggle-catalogo, #btn-cancelar-catalogo').click(function() {
+            setTimeout(toggleImpresoraSection, 50);
+        });
 </script>
 
 {% endblock %}

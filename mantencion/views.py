@@ -3,12 +3,17 @@ import re
 import json
 import time
 import cloudinary
+import pandas as pd
+import openpyxl
+from openpyxl.styles import PatternFill, Font, Alignment
 from django import forms
+from django.http import HttpResponse
 from django.shortcuts import get_object_or_404, redirect, render
 from django.contrib import messages
+from django.contrib.auth import get_user_model
 from django.contrib.auth.mixins import LoginRequiredMixin, PermissionRequiredMixin, UserPassesTestMixin
 from django.contrib.auth.decorators import login_required
-from django.db.models import Count, Q, Prefetch
+from django.db.models import Count, Q, Case, When, IntegerField, Value, Prefetch
 from django.views.generic import ListView, DetailView, View, TemplateView
 from django.views.decorators.csrf import csrf_exempt
 from django.utils import timezone
@@ -19,16 +24,84 @@ from django.core.files.uploadedfile import UploadedFile
 from django.http import JsonResponse
 
 from django.core.exceptions import ValidationError
-from .models import CicloRevision, RevisionSala
+from .models import CicloRevision, RevisionSala, RevisionImpresora, RegistroActividadMantencion
 from .forms import CerrarRevisionForm, RevisionSalaForm
 from inventario.models import Activo, Edificio, Piso, Ubicacion
 from .utils import procesar_miniatura_revision_sala
 from common.validators import validar_archivo_video
-from .services import crear_ciclo_extraordinario_salas, MESES_ES
+from .services import crear_ciclo_extraordinario_salas, MESES_ES, registrar_log_actividad
 from .mixins import CicloAbiertoRequiredMixin
 
-class DashboardInventario(TemplateView):
+User = get_user_model()
+
+
+class DashboardMantencion(LoginRequiredMixin, PermissionRequiredMixin, TemplateView):
     template_name = 'mantencion/pages/dashboard.html'
+    permission_required = 'mantencion.view_ciclorevision'
+
+    def get_context_data(self, **kwargs):
+        context = super().get_context_data(**kwargs)
+        hoy = timezone.localdate()
+        mes_nombre = MESES_ES[hoy.month]
+
+        # 1. Ciclos del mes actual
+        ciclo_salas = CicloRevision.objects.filter(
+            tipo=CicloRevision.TipoCiclo.SALAS,
+            fecha_inicio__year=hoy.year,
+            fecha_inicio__month=hoy.month
+        ).order_by('-id').first()
+
+        ciclo_impresoras = CicloRevision.objects.filter(
+            tipo=CicloRevision.TipoCiclo.IMPRESORAS,
+            fecha_inicio__year=hoy.year,
+            fecha_inicio__month=hoy.month
+        ).order_by('-id').first()
+
+        # 2. Métricas y KPIs
+        total_salas_criticas = ciclo_salas.total_criticas if ciclo_salas else 0
+        total_imp_fallas = ciclo_impresoras.total_impresoras_no_operativas if ciclo_impresoras else 0
+        alertas_operativas = total_salas_criticas + total_imp_fallas
+
+        # Total de revisiones/acciones registradas en el mes
+        total_actividades_mes = RegistroActividadMantencion.objects.filter(
+            fecha__year=hoy.year,
+            fecha__month=hoy.month
+        ).count()
+
+        # 3. Equipos y recintos que requieren atención prioritaria
+        incidencias_salas = []
+        if ciclo_salas:
+            incidencias_salas = ciclo_salas.revisiones_salas.filter(
+                estado_general__in=[
+                    RevisionSala.EstadoGeneralSala.CRITICA,
+                    RevisionSala.EstadoGeneralSala.CON_OBSERVACIONES
+                ]
+            ).select_related('ubicacion', 'ubicacion__piso__edificio', 'proyector')[:6]
+
+        incidencias_impresoras = []
+        if ciclo_impresoras:
+            incidencias_impresoras = ciclo_impresoras.revisiones_impresoras.filter(
+                estado_general=RevisionImpresora.EstadoGeneral.NO_OPERATIVA
+            ).select_related('impresora__activo__ubicacion', 'impresora__activo__catalogo')[:6]
+
+        # 4. Actividad reciente para la línea de tiempo
+        ultimas_actividades = RegistroActividadMantencion.objects.select_related(
+            'usuario', 'ciclo'
+        ).order_by('-fecha')[:8]
+
+        context.update({
+            'titulo_pagina': f'Mantención · {mes_nombre} {hoy.year}',
+            'mes_nombre': mes_nombre,
+            'anio_actual': hoy.year,
+            'ciclo_salas': ciclo_salas,
+            'ciclo_impresoras': ciclo_impresoras,
+            'alertas_operativas': alertas_operativas,
+            'total_actividades_mes': total_actividades_mes,
+            'incidencias_salas': incidencias_salas,
+            'incidencias_impresoras': incidencias_impresoras,
+            'ultimas_actividades': ultimas_actividades,
+        })
+        return context
 
 
 
@@ -41,7 +114,6 @@ class ListaRevisionesView(LoginRequiredMixin, PermissionRequiredMixin, ListView)
     permission_required = 'mantencion.view_ciclorevision'
 
     def get_queryset(self):
-        # Optimizamos relaciones foráneas y calculamos métricas en una sola query
         queryset = CicloRevision.objects.select_related('creado_por', 'cerrado_por').annotate(
             total_items=Count('revisiones_salas', distinct=True),
             completadas=Count(
@@ -61,53 +133,75 @@ class ListaRevisionesView(LoginRequiredMixin, PermissionRequiredMixin, ListView)
             ),
         )
 
-        # 1. Obtener parámetros GET
-        search_query = self.request.GET.get('search', '').strip()
-        tipo_ciclo = self.request.GET.get('tipo', '').strip()
-        estado_ciclo = self.request.GET.get('estado', '').strip()
+        # 1. Obtener parámetros GET de Año, Mes, Tipo y Estado
+        self.anio = self.request.GET.get('anio', '').strip()
+        self.mes = self.request.GET.get('mes', '').strip()
+        self.tipo_ciclo = self.request.GET.get('tipo', '').strip()
+        self.estado_ciclo = self.request.GET.get('estado', '').strip()
 
         # 2. Aplicar filtros dinámicos
-        if search_query:
-            queryset = queryset.filter(nombre__icontains=search_query)
+        if self.anio:
+            queryset = queryset.filter(fecha_inicio__year=self.anio)
 
-        if tipo_ciclo:
-            queryset = queryset.filter(tipo=tipo_ciclo)
+        if self.mes:
+            queryset = queryset.filter(fecha_inicio__month=self.mes)
 
-        if estado_ciclo:
-            queryset = queryset.filter(estado=estado_ciclo)
+        if self.tipo_ciclo in [CicloRevision.TipoCiclo.SALAS, CicloRevision.TipoCiclo.IMPRESORAS]:
+            queryset = queryset.filter(tipo=self.tipo_ciclo)
+
+        if self.estado_ciclo:
+            queryset = queryset.filter(estado=self.estado_ciclo)
 
         return queryset.order_by('-fecha_inicio', '-id')
 
     def get_context_data(self, **kwargs):
         context = super().get_context_data(**kwargs)
-        context['titulo_lista'] = 'Historial de Revisiones'
 
-        # Mantener valores en el formulario de búsqueda
-        search_query = self.request.GET.get('search', '').strip()
-        tipo_ciclo = self.request.GET.get('tipo', '').strip()
-        estado_ciclo = self.request.GET.get('estado', '').strip()
+        # Título dinámico según la pestaña activa
+        if self.tipo_ciclo == CicloRevision.TipoCiclo.SALAS:
+            context['titulo_lista'] = 'Revisiones de Salas de Clases'
+        elif self.tipo_ciclo == CicloRevision.TipoCiclo.IMPRESORAS:
+            context['titulo_lista'] = 'Revisiones de Impresoras'
+        else:
+            context['titulo_lista'] = 'Historial General de Revisiones'
 
-        context['search_query'] = search_query
-        context['tipo_ciclo'] = tipo_ciclo
-        context['estado_ciclo'] = estado_ciclo
+        # Conteos globales para las pestañas superiores
+        base_qs = CicloRevision.objects.all()
+        context['conteo_todos'] = base_qs.count()
+        context['conteo_salas'] = base_qs.filter(tipo=CicloRevision.TipoCiclo.SALAS).count()
+        context['conteo_impresoras'] = base_qs.filter(tipo=CicloRevision.TipoCiclo.IMPRESORAS).count()
 
-        # Opciones para los select
-        context['tipos'] = self.model.TipoCiclo.choices
+        # Obtención de años disponibles en base de datos
+        anios = list(CicloRevision.objects.values_list('fecha_inicio__year', flat=True).distinct().order_by('-fecha_inicio__year'))
+        hoy_anio = timezone.localdate().year
+        if hoy_anio not in anios:
+            anios.insert(0, hoy_anio)
+
+        # Lista estructurada de meses (1 a 12 con nombres en español)
+        meses = [{'numero': str(i), 'nombre': MESES_ES[i]} for i in range(1, 13)]
+
+        context['anios'] = anios
+        context['meses'] = meses
+        context['anio_seleccionado'] = self.anio
+        context['mes_seleccionado'] = self.mes
+        context['tipo_ciclo'] = self.tipo_ciclo
+        context['estado_ciclo'] = self.estado_ciclo
         context['estados'] = self.model.EstadoCiclo.choices
 
-        # Query string para mantener filtros al paginar
-        query_params = []
-        if search_query:
-            query_params.append(f'search={search_query}')
-        if tipo_ciclo:
-            query_params.append(f'tipo={tipo_ciclo}')
-        if estado_ciclo:
-            query_params.append(f'estado={estado_ciclo}')
+        # Construcción de query_string para preservar filtros en la paginación
+        params = []
+        if self.tipo_ciclo:
+            params.append(f"tipo={self.tipo_ciclo}")
+        if self.anio:
+            params.append(f"anio={self.anio}")
+        if self.mes:
+            params.append(f"mes={self.mes}")
+        if self.estado_ciclo:
+            params.append(f"estado={self.estado_ciclo}")
 
-        context['query_string'] = '&' + '&'.join(query_params) if query_params else ''
-
+        context['query_string'] = f"&{'&'.join(params)}" if params else ""
         return context
-
+    
 
 
 
@@ -399,6 +493,20 @@ class SubirVideoLocalView(LoginRequiredMixin, CicloAbiertoRequiredMixin, View):
         else:
             revision.save(update_fields=['video_evidencia_url'])
 
+        # REGISTRO DE ACTIVIDAD: Subida de Video
+        ubicacion_str = f"{revision.ubicacion.piso.edificio.nombre} - {revision.ubicacion.piso.nombre}" if revision.ubicacion.piso else ""
+        registrar_log_actividad(
+            usuario=request.user,
+            ciclo=revision.ciclo,
+            tipo_revision=RegistroActividadMantencion.TipoRevision.SALA,
+            accion=RegistroActividadMantencion.TipoAccion.VIDEO_SALA,
+            item_nombre=revision.ubicacion.nombre,
+            estado_resultado=revision.estado_general,
+            ubicacion_texto=ubicacion_str,
+            observaciones=f"Video de evidencia cargado. Estado final: {revision.get_estado_general_display()}.",
+            revision_sala=revision
+        )
+
         return JsonResponse({
             'status': 'ok',
             'secure_url': revision.video_evidencia_url,
@@ -537,6 +645,22 @@ class FormularioRevisionSalaView(LoginRequiredMixin, PermissionRequiredMixin, Ci
 
             rev.save() # Guarda y calcula el estado_general automáticamente
 
+            # REGISTRO DE ACTIVIDAD: Checklist completado
+            ubicacion_str = f"{rev.ubicacion.piso.edificio.nombre} - {rev.ubicacion.piso.nombre}" if rev.ubicacion.piso else ""
+            obs_log = rev.observaciones or ("Checklist respondido OK." if rev.tiene_video else "Checklist completado, a la espera de evidencia en video.")
+
+            registrar_log_actividad(
+                usuario=request.user,
+                ciclo=rev.ciclo,
+                tipo_revision=RegistroActividadMantencion.TipoRevision.SALA,
+                accion=RegistroActividadMantencion.TipoAccion.CHECKLIST_SALA,
+                item_nombre=rev.ubicacion.nombre,
+                estado_resultado=rev.estado_general,
+                ubicacion_texto=ubicacion_str,
+                observaciones=obs_log,
+                revision_sala=rev
+            )
+
             if rev.tiene_video:
                 messages.success(
                     request,
@@ -547,12 +671,6 @@ class FormularioRevisionSalaView(LoginRequiredMixin, PermissionRequiredMixin, Ci
                     request,
                     f"Checklist de {revision.ubicacion.nombre} guardado. Falta subir el video de evidencia para completar la revisión."
                 )
-            return redirect('mantencion:tablero_salas', ciclo_id=revision.ciclo_id)
-
-            messages.success(
-                request,
-                f"Revisión de {revision.ubicacion.nombre} guardada exitosamente como '{rev.get_estado_general_display()}'."
-            )
             return redirect('mantencion:tablero_salas', ciclo_id=revision.ciclo_id)
 
         proyector_inventario = self.get_proyector_inventario(revision.ubicacion)
@@ -626,6 +744,19 @@ class RestablecerRevisionSalaView(LoginRequiredMixin, PermissionRequiredMixin, C
             estado_general=RevisionSala.EstadoGeneralSala.PENDIENTE
         )
 
+        # Registrar actividad
+        registrar_log_actividad(
+            usuario=request.user,
+            ciclo=revision.ciclo,
+            tipo_revision=RegistroActividadMantencion.TipoRevision.SALA,
+            item_nombre=revision.ubicacion.nombre,
+            estado_resultado=RevisionSala.EstadoGeneralSala.PENDIENTE,
+            ubicacion_texto=f"{revision.ubicacion.piso.edificio.nombre} - {revision.ubicacion.piso.nombre}" if revision.ubicacion.piso else "",
+            observaciones="Revisión restablecida a estado inicial (evidencia borrada).",
+            accion=RegistroActividadMantencion.TipoAccion.RESTABLECIDA,
+            revision_sala=revision
+        )
+
         messages.info(
             request,
             f"La revisión de la sala '{revision.ubicacion.nombre}' fue restablecida a Pendiente y se purgó la evidencia asociada."
@@ -635,21 +766,274 @@ class RestablecerRevisionSalaView(LoginRequiredMixin, PermissionRequiredMixin, C
 
 
 
-class TableroImpresorasView(View):
-    def get():
-        pass
+class TableroImpresorasView(LoginRequiredMixin, PermissionRequiredMixin, DetailView):
+    model = CicloRevision
+    pk_url_kwarg = 'ciclo_id'
+    template_name = 'mantencion/pages/tablero_impresoras.html'
+    context_object_name = 'ciclo'
+    permission_required = 'mantencion.view_ciclorevision'
 
-class FormularioRevisionImpresoraView(View):
-    def get():
-        pass
+    def get_queryset(self):
+        return CicloRevision.objects.filter(tipo=CicloRevision.TipoCiclo.IMPRESORAS)
+
+    def get_context_data(self, **kwargs):
+        context = super().get_context_data(**kwargs)
+        ciclo = self.object
+
+        # 1. Recuperar todas las revisiones del ciclo optimizando relaciones
+        revisiones = (
+            ciclo.revisiones_impresoras
+            .select_related(
+                'impresora',
+                'impresora__activo',
+                'impresora__activo__catalogo',
+                'impresora__activo__catalogo__marca',
+                'impresora__activo__ubicacion',
+                'impresora__activo__ubicacion__piso',
+                'impresora__activo__ubicacion__piso__edificio',
+                'operador'
+            )
+            .order_by(
+                'impresora__activo__ubicacion__piso__edificio__nombre',
+                'impresora__activo__ubicacion__piso__nombre',
+                'impresora__activo__ubicacion__nombre',
+                'impresora__activo__catalogo__modelo'
+            )
+        )
+
+        # 2. Agrupación jerárquica en memoria: Edificio -> Piso -> Impresoras
+        edificios_dict = {}
+
+        for rev in revisiones:
+            activo = rev.impresora.activo if hasattr(rev.impresora, 'activo') else None
+            ubicacion = activo.ubicacion if activo else None
+            piso = ubicacion.piso if ubicacion else None
+            edificio = piso.edificio if piso else None
+
+            ed_id = edificio.id if edificio else 0
+            ed_nombre = edificio.nombre if edificio else "Sin Edificio Asignado"
+
+            if ed_id not in edificios_dict:
+                edificios_dict[ed_id] = {
+                    'id': ed_id,
+                    'nombre': ed_nombre,
+                    'total': 0,
+                    'revisadas': 0,
+                    'operativas': 0,
+                    'no_operativas': 0,
+                    'pisos': {}
+                }
+
+            piso_id = piso.id if piso else 0
+            piso_nombre = piso.nombre if piso else "Sin Piso"
+
+            if piso_id not in edificios_dict[ed_id]['pisos']:
+                edificios_dict[ed_id]['pisos'][piso_id] = {
+                    'id': piso_id,
+                    'nombre': piso_nombre,
+                    'total': 0,
+                    'revisadas': 0,
+                    'impresoras': []
+                }
+
+            es_revisada = rev.estado_general != RevisionImpresora.EstadoGeneral.PENDIENTE
+
+            edificios_dict[ed_id]['total'] += 1
+            edificios_dict[ed_id]['pisos'][piso_id]['total'] += 1
+
+            if es_revisada:
+                edificios_dict[ed_id]['revisadas'] += 1
+                edificios_dict[ed_id]['pisos'][piso_id]['revisadas'] += 1
+
+            if rev.estado_general == RevisionImpresora.EstadoGeneral.OPERATIVA:
+                edificios_dict[ed_id]['operativas'] += 1
+            elif rev.estado_general == RevisionImpresora.EstadoGeneral.NO_OPERATIVA:
+                edificios_dict[ed_id]['no_operativas'] += 1
+
+            edificios_dict[ed_id]['pisos'][piso_id]['impresoras'].append(rev)
+
+        # 3. Convertir a listas con cálculo de porcentaje para el render
+        arbol_edificios = []
+        for ed in edificios_dict.values():
+            ed['pisos_lista'] = list(ed['pisos'].values())
+            ed['porcentaje'] = round((ed['revisadas'] / ed['total']) * 100) if ed['total'] > 0 else 0
+            for p in ed['pisos_lista']:
+                p['porcentaje'] = round((p['revisadas'] / p['total']) * 100) if p['total'] > 0 else 0
+            arbol_edificios.append(ed)
+
+        context['arbol_edificios'] = arbol_edificios
+        context['titulo_pagina'] = f"Tablero: {ciclo.nombre}"
+        return context
+
+
+
+
+class FormularioRevisionImpresoraView(LoginRequiredMixin, PermissionRequiredMixin, View):
+    """
+    Procesa la calificación operativa y las observaciones de una impresora,
+    soportando peticiones asíncronas desde el modal del tablero o envíos estándar.
+    """
+    permission_required = 'mantencion.change_revisionimpresora'
+
+    def post(self, request, pk):
+        revision = get_object_or_404(
+            RevisionImpresora.objects.select_related('ciclo', 'impresora__activo'),
+            pk=pk
+        )
+
+        if revision.ciclo.esta_cerrado:
+            return JsonResponse({'error': 'No se puede modificar una revisión de un ciclo finalizado.'}, status=400)
+
+        operativa_param = request.POST.get('esta_operativa')
+        observaciones = request.POST.get('observaciones', '').strip()
+
+        if operativa_param in ['1', 'true', 'True']:
+            revision.esta_operativa = True
+        elif operativa_param in ['0', 'false', 'False']:
+            revision.esta_operativa = False
+        else:
+            revision.esta_operativa = None
+
+        revision.observaciones = observaciones
+        revision.operador = request.user
+        revision.fecha_revision = timezone.now() if revision.esta_operativa is not None else None
+        revision.save()
+
+        # Registrar actividad
+        ubicacion_str = ""
+        if hasattr(revision.impresora.activo, 'ubicacion') and revision.impresora.activo.ubicacion:
+            ubicacion_str = str(revision.impresora.activo.ubicacion)
+
+        accion = (
+            RegistroActividadMantencion.TipoAccion.MODIFICADA
+            if revision.fecha_revision
+            else RegistroActividadMantencion.TipoAccion.REALIZADA
+        )
+
+        registrar_log_actividad(
+            usuario=request.user,
+            ciclo=revision.ciclo,
+            tipo_revision=RegistroActividadMantencion.TipoRevision.IMPRESORA,
+            item_nombre=f"{revision.impresora.activo.catalogo.marca.nombre} {revision.impresora.activo.catalogo.modelo} ({revision.impresora.activo.numero_serie or 'S/N'})",
+            estado_resultado=revision.estado_general,
+            ubicacion_texto=ubicacion_str,
+            observaciones=revision.observaciones,
+            accion=accion,
+            revision_impresora=revision
+        )
+
+        # Respuesta JSON para actualización reactiva en el tablero
+        if request.headers.get('x-requested-with') == 'XMLHttpRequest' or request.POST.get('ajax') == '1':
+            fecha_str = timezone.localtime(revision.fecha_revision).strftime("%d/%m %H:%M") if revision.fecha_revision else ''
+            return JsonResponse({
+                'status': 'ok',
+                'revision_id': revision.id,
+                'esta_operativa': revision.esta_operativa,
+                'estado_general': revision.estado_general,
+                'estado_display': revision.get_estado_general_display(),
+                'observaciones': revision.observaciones,
+                'operador': revision.operador.username if revision.operador else '',
+                'fecha_revision': fecha_str,
+            })
+
+        messages.success(request, f"Revisión de {revision.impresora} guardada correctamente.")
+        return redirect('mantencion:tablero_impresoras', ciclo_id=revision.ciclo_id)
+
+
+
+
+class RevisionActualView(LoginRequiredMixin, PermissionRequiredMixin, TemplateView):
+    """
+    Muestra los ciclos preventivos del mes en curso correspondientes a
+    Salas de Clases e Impresoras, detallando su avance y acceso directo a tableros.
+    """
+    template_name = 'mantencion/pages/revision_actual.html'
+    permission_required = 'mantencion.view_ciclorevision'
+
+    def get_context_data(self, **kwargs):
+        context = super().get_context_data(**kwargs)
+        hoy = timezone.localdate()
+        mes_nombre = MESES_ES[hoy.month]
+
+        # 1. Obtener los ciclos correspondientes al mes y año actual
+        ciclo_salas = CicloRevision.objects.filter(
+            tipo=CicloRevision.TipoCiclo.SALAS,
+            fecha_inicio__year=hoy.year,
+            fecha_inicio__month=hoy.month
+        ).order_by('-id').first()
+
+        ciclo_impresoras = CicloRevision.objects.filter(
+            tipo=CicloRevision.TipoCiclo.IMPRESORAS,
+            fecha_inicio__year=hoy.year,
+            fecha_inicio__month=hoy.month
+        ).order_by('-id').first()
+
+        # 2. Estructuración modular de los ciclos del mes
+        tarjetas_ciclos = [
+            {
+                'id_tipo': 'SALAS',
+                'titulo': 'Revisión de Salas de Clases',
+                'subtitulo': 'Inspección de equipamiento audiovisual, conectividad docente y proyector',
+                'icono': 'fas fa-chalkboard-teacher',
+                'color': 'primary',
+                'color_hex': '#0d6efd',
+                'ciclo': ciclo_salas,
+                'url_tablero': 'mantencion:tablero_salas' if ciclo_salas else None,
+                'total': ciclo_salas.total_salas if ciclo_salas else 0,
+                'revisadas': ciclo_salas.total_revisadas if ciclo_salas else 0,
+                'pendientes': ciclo_salas.total_pendientes if ciclo_salas else 0,
+                'porcentaje': ciclo_salas.porcentaje_avance if ciclo_salas else 0,
+                'metricas': [
+                    {'label': 'Operativas', 'valor': ciclo_salas.total_operativas if ciclo_salas else 0, 'badge': 'bg-success text-white'},
+                    {'label': 'Con Obs.', 'valor': ciclo_salas.total_con_observaciones if ciclo_salas else 0, 'badge': 'bg-warning text-dark'},
+                    {'label': 'Críticas', 'valor': ciclo_salas.total_criticas if ciclo_salas else 0, 'badge': 'bg-danger text-white'},
+                ]
+            },
+            {
+                'id_tipo': 'IMPRESORAS',
+                'titulo': 'Revisión de Impresoras',
+                'subtitulo': 'Inspección técnica de flota y multifuncionales externos (SONDA / Contrato)',
+                'icono': 'fas fa-print',
+                'color': 'dark',
+                'color_hex': '#212529',
+                'ciclo': ciclo_impresoras,
+                'url_tablero': 'mantencion:tablero_impresoras' if ciclo_impresoras else None,
+                'total': ciclo_impresoras.total_impresoras if ciclo_impresoras else 0,
+                'revisadas': ciclo_impresoras.total_impresoras_revisadas if ciclo_impresoras else 0,
+                'pendientes': ciclo_impresoras.total_impresoras_pendientes if ciclo_impresoras else 0,
+                'porcentaje': ciclo_impresoras.porcentaje_avance_impresoras if ciclo_impresoras else 0,
+                'metricas': [
+                    {'label': 'Operativas', 'valor': ciclo_impresoras.total_impresoras_operativas if ciclo_impresoras else 0, 'badge': 'bg-success text-white'},
+                    {'label': 'Con Falla', 'valor': ciclo_impresoras.total_impresoras_no_operativas if ciclo_impresoras else 0, 'badge': 'bg-danger text-white'},
+                ]
+            }
+        ]
+
+        context.update({
+            'titulo_pagina': f'Revisión Actual · {mes_nombre} {hoy.year}',
+            'mes_nombre': mes_nombre,
+            'anio_actual': hoy.year,
+            'fecha_hoy': hoy,
+            'tarjetas_ciclos': tarjetas_ciclos,
+        })
+        return context
+
+
+
 
 class GenerarReportePdfView(View):
     def get():
         pass
 
+
+
+
 class ExportarExcelRevisionView(View):
     def get():
         pass
+
+
+
 
 class FirmarSubidaCloudinaryView(LoginRequiredMixin, CicloAbiertoRequiredMixin, View):
     revision_model = RevisionSala
@@ -674,11 +1058,16 @@ class FirmarSubidaCloudinaryView(LoginRequiredMixin, CicloAbiertoRequiredMixin, 
         # Redimensiona a 720p máximo y comprime con bitrate económico antes de guardar en disco
         #transformation = "c_limit,w_1280,q_auto:eco"
 
+        # Transformación asíncrona recomendada por Cloudinary para videos pesados
+        eager_transformation = "q_auto,vc_auto,w_1280,c_limit"
+
         params_a_firmar = {
             'timestamp': timestamp,
             'folder': folder,
             'public_id': public_id,
             #'transformation': transformation,
+            'eager': eager_transformation,
+            'eager_async': True,
         }
 
         storage_settings = getattr(settings, 'CLOUDINARY_STORAGE', {})
@@ -693,6 +1082,8 @@ class FirmarSubidaCloudinaryView(LoginRequiredMixin, CicloAbiertoRequiredMixin, 
             'folder': folder,
             'public_id': public_id,
             #'transformation': transformation,
+            'eager': eager_transformation,
+            'eager_async': 'true',
         })
 
 
@@ -751,6 +1142,20 @@ class AsociarVideoSalaView(LoginRequiredMixin, View):
             revision.save()
         else:
             revision.save(update_fields=['video_evidencia_url'])
+
+        # REGISTRO DE ACTIVIDAD: Video Cloudinary
+        ubicacion_str = f"{revision.ubicacion.piso.edificio.nombre} - {revision.ubicacion.piso.nombre}" if revision.ubicacion.piso else ""
+        registrar_log_actividad(
+            usuario=request.user,
+            ciclo=revision.ciclo,
+            tipo_revision=RegistroActividadMantencion.TipoRevision.SALA,
+            accion=RegistroActividadMantencion.TipoAccion.VIDEO_SALA,
+            item_nombre=revision.ubicacion.nombre,
+            estado_resultado=revision.estado_general,
+            ubicacion_texto=ubicacion_str,
+            observaciones=f"Video en Cloudinary vinculado. Estado: {revision.get_estado_general_display()}.",
+            revision_sala=revision
+        )
 
         return JsonResponse({
             'status': 'ok',
@@ -850,7 +1255,7 @@ class SalasMantenimientoListView(LoginRequiredMixin, PermissionRequiredMixin, Li
 
 
 
-
+# NO RECUERDO SI ESTO SE ESTÁ USANDO
 class VideoValidationFormMixin:
     """
     Mixin para formularios que valida de forma automática cualquier
@@ -868,3 +1273,235 @@ class VideoValidationFormMixin:
                         mensaje = e.messages[0] if hasattr(e, 'messages') else str(e)
                         self.add_error(field_name, mensaje)
         return cleaned_data
+
+
+
+
+class ListaActividadMantencionView(LoginRequiredMixin, PermissionRequiredMixin, ListView):
+    """
+    Muestra la bitácora completa de actividad de revisiones con filtros
+    por fecha, tipo de inspección, operador, ciclo y búsqueda libre.
+    """
+    model = RegistroActividadMantencion
+    template_name = 'mantencion/pages/registro_actividad.html'
+    context_object_name = 'actividades'
+    paginate_by = 25
+    permission_required = 'mantencion.view_ciclorevision'
+
+    def get_queryset(self):
+        queryset = RegistroActividadMantencion.objects.select_related(
+            'usuario', 'ciclo', 'revision_sala', 'revision_impresora'
+        )
+
+        search = self.request.GET.get('search', '').strip()
+        tipo = self.request.GET.get('tipo', '').strip()
+        usuario_id = self.request.GET.get('usuario', '').strip()
+        ciclo_id = self.request.GET.get('ciclo', '').strip()
+        fecha_desde = self.request.GET.get('fecha_desde', '').strip()
+        fecha_hasta = self.request.GET.get('fecha_hasta', '').strip()
+
+        if search:
+            queryset = queryset.filter(
+                Q(item_nombre__icontains=search) |
+                Q(ubicacion_texto__icontains=search) |
+                Q(observaciones__icontains=search) |
+                Q(usuario__username__icontains=search) |
+                Q(usuario__first_name__icontains=search) |
+                Q(usuario__last_name__icontains=search)
+            )
+
+        if tipo in [RegistroActividadMantencion.TipoRevision.SALA, RegistroActividadMantencion.TipoRevision.IMPRESORA]:
+            queryset = queryset.filter(tipo_revision=tipo)
+
+        if usuario_id:
+            queryset = queryset.filter(usuario_id=usuario_id)
+
+        if ciclo_id:
+            queryset = queryset.filter(ciclo_id=ciclo_id)
+
+        if fecha_desde:
+            queryset = queryset.filter(fecha__date__gte=fecha_desde)
+
+        if fecha_hasta:
+            queryset = queryset.filter(fecha__date__lte=fecha_hasta)
+
+        return queryset.order_by('-fecha')
+
+    def get_context_data(self, **kwargs):
+        context = super().get_context_data(**kwargs)
+        context['titulo_lista'] = 'Registro de Actividad de Mantención'
+
+        # Datos para los filtros
+        context['tipos'] = RegistroActividadMantencion.TipoRevision.choices
+        context['usuarios'] = User.objects.filter(is_active=True).order_by('first_name', 'username')
+        context['ciclos'] = CicloRevision.objects.all().order_by('-fecha_inicio')[:12]
+
+        # Mantener estados de búsqueda en el form
+        context['search'] = self.request.GET.get('search', '').strip()
+        context['tipo_seleccionado'] = self.request.GET.get('tipo', '').strip()
+        context['usuario_seleccionado'] = self.request.GET.get('usuario', '').strip()
+        context['ciclo_seleccionado'] = self.request.GET.get('ciclo', '').strip()
+        context['fecha_desde'] = self.request.GET.get('fecha_desde', '').strip()
+        context['fecha_hasta'] = self.request.GET.get('fecha_hasta', '').strip()
+
+        # Query string para paginación
+        params = self.request.GET.copy()
+        if 'page' in params:
+            params.pop('page')
+        context['query_string'] = f"&{params.urlencode()}" if params else ""
+
+        return context
+
+
+
+
+class ExportarExcelRevisionView(LoginRequiredMixin, PermissionRequiredMixin, View):
+    """
+    Genera y descarga un archivo Excel (.xlsx) con el detalle completo de las
+    revisiones del ciclo seleccionado (Salas de Clases o Flota de Impresoras).
+    """
+    permission_required = 'mantencion.view_ciclorevision'
+
+    def get(self, request, *args, **kwargs):
+        ciclo_id = kwargs.get('pk') or kwargs.get('ciclo_id')
+        ciclo = get_object_or_404(CicloRevision, pk=ciclo_id)
+
+        data = []
+
+        if ciclo.tipo == CicloRevision.TipoCiclo.SALAS:
+            # 1. Extracción de Revisiones de Salas
+            revisiones = ciclo.revisiones_salas.select_related(
+                'ubicacion__piso__edificio',
+                'proyector__catalogo__marca',
+                'operador'
+            ).order_by(
+                'ubicacion__piso__edificio__nombre',
+                'ubicacion__piso__nombre',
+                'ubicacion__nombre'
+            )
+
+            for rev in revisiones:
+                ub = rev.ubicacion
+                piso = ub.piso if ub else None
+                edificio = piso.edificio if piso else None
+
+                proyector_str = "No requiere"
+                if rev.proyector and rev.proyector.catalogo:
+                    marca_nombre = rev.proyector.catalogo.marca.nombre if rev.proyector.catalogo.marca else ''
+                    proyector_str = f"{marca_nombre} {rev.proyector.catalogo.modelo or ''}".strip()
+                elif ub and ub.requiere_proyeccion:
+                    proyector_str = "Sin proyector asignado"
+
+                fecha_str = timezone.localtime(rev.fecha_revision).strftime("%d/%m/%Y %H:%M") if rev.fecha_revision else "Pendiente"
+                operador_str = (rev.operador.get_full_name() or rev.operador.username) if rev.operador else "Sin asignar"
+
+                data.append({
+                    'EDIFICIO': edificio.nombre if edificio else 'Sin Edificio',
+                    'PISO': piso.nombre if piso else 'Sin Piso',
+                    'SALA / RECINTO': ub.nombre if ub else '',
+                    'TIPO RECINTO': ub.get_tipo_display() if ub else '',
+                    'ESTADO REVISIÓN': rev.get_estado_general_display(),
+                    'CHECKLIST COMPLETO': 'SÍ' if rev.checklist_completado else 'NO',
+                    'VIDEO ADJUNTO': 'SÍ' if rev.tiene_video else 'NO',
+                    'ENLACE VIDEO EVIDENCIA': rev.video_evidencia_url or '',
+                    'PROYECTOR': proyector_str,
+                    'N° SERIE PROYECTOR': rev.proyector.numero_serie if (rev.proyector and rev.proyector.numero_serie) else '',
+                    'ENCENDIDO PROYECTOR': rev.get_proyector_encendido_display() or 'N/A',
+                    'HORAS LÁMPARA': rev.horas_lampara if rev.horas_lampara is not None else '',
+                    'RED PROYECTOR': rev.get_red_proyector_conectada_display() or 'N/A',
+                    'PROYECCIÓN INALÁMBRICA': rev.get_proyeccion_inalambrica_display() or 'N/A',
+                    'CANDADO PROYECTOR': rev.get_candado_proyector_display() or 'N/A',
+                    'COPLA HDMI': rev.get_copla_hdmi_display() or 'N/A',
+                    'PANEL CONTROL': rev.get_panel_control_display() or 'N/A',
+                    'PUERTO RED PARED': rev.get_puerto_red_pared_display() or 'N/A',
+                    'AUDIO SALA': rev.get_audio_sala_display() or 'N/A',
+                    'TÉCNICO / OPERADOR': operador_str,
+                    'FECHA REVISIÓN': fecha_str,
+                    'OBSERVACIONES': rev.observaciones or '',
+                })
+
+            sheet_name = 'Revision_Salas'
+            header_color = "0D6EFD"  # Azul institucional para salas
+
+        else:
+            # 2. Extracción de Revisiones de Impresoras
+            revisiones = ciclo.revisiones_impresoras.select_related(
+                'impresora__activo__catalogo__marca',
+                'impresora__activo__ubicacion__piso__edificio',
+                'operador'
+            ).order_by(
+                'impresora__activo__ubicacion__piso__edificio__nombre',
+                'impresora__activo__ubicacion__piso__nombre',
+                'impresora__activo__ubicacion__nombre'
+            )
+
+            for rev in revisiones:
+                activo = getattr(rev.impresora, 'activo', None)
+                ub = activo.ubicacion if activo else None
+                piso = ub.piso if ub else None
+                edificio = piso.edificio if piso else None
+
+                marca_nombre = activo.catalogo.marca.nombre if (activo and activo.catalogo and activo.catalogo.marca) else ''
+                modelo_nombre = activo.catalogo.modelo if (activo and activo.catalogo) else ''
+
+                condicion_str = 'PENDIENTE'
+                if rev.esta_operativa is True:
+                    condicion_str = 'OPERATIVA'
+                elif rev.esta_operativa is False:
+                    condicion_str = 'CON FALLA'
+
+                fecha_str = timezone.localtime(rev.fecha_revision).strftime("%d/%m/%Y %H:%M") if rev.fecha_revision else "Pendiente"
+                operador_str = (rev.operador.get_full_name() or rev.operador.username) if rev.operador else "Sin asignar"
+
+                data.append({
+                    'EDIFICIO': edificio.nombre if edificio else 'Sin Edificio',
+                    'PISO': piso.nombre if piso else 'Sin Piso',
+                    'UBICACIÓN': ub.nombre if ub else 'Sin ubicación',
+                    'MARCA': marca_nombre,
+                    'MODELO': modelo_nombre,
+                    'N° SERIE': activo.numero_serie if (activo and activo.numero_serie) else '',
+                    'DIRECCIÓN IP': activo.ip if (activo and activo.ip) else '',
+                    'DIRECCIÓN MAC': activo.mac if (activo and activo.mac) else '',
+                    'CÓDIGO EXTERNO / SONDA': activo.codigo_externo if (activo and activo.codigo_externo) else '',
+                    'TIPO IMPRESIÓN': rev.impresora.get_tipo_impresion_display() if hasattr(rev.impresora, 'get_tipo_impresion_display') else '',
+                    'RANGO CONTRATADO': rev.impresora.rango_impresiones or '',
+                    'MULTIFUNCIONAL': 'SÍ' if rev.impresora.es_multifuncional else 'NO',
+                    'ESTADO REVISIÓN': rev.get_estado_general_display(),
+                    'CONDICIÓN OPERATIVA': condicion_str,
+                    'TÉCNICO / OPERADOR': operador_str,
+                    'FECHA REVISIÓN': fecha_str,
+                    'OBSERVACIONES': rev.observaciones or '',
+                })
+
+            sheet_name = 'Revision_Impresoras'
+            header_color = "1E293B"  # Pizarra oscuro para impresoras
+
+        # 3. Construcción del DataFrame y generación con Openpyxl
+        df = pd.DataFrame(data)
+        response = HttpResponse(content_type='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')
+        
+        nombre_limpio = slugify(ciclo.nombre).replace('-', '_')
+        response['Content-Disposition'] = f'attachment; filename="Reporte_{sheet_name}_{nombre_limpio}.xlsx"'
+
+        with pd.ExcelWriter(response, engine='openpyxl') as writer:
+            df.to_excel(writer, index=False, sheet_name=sheet_name)
+            worksheet = writer.sheets[sheet_name]
+
+            # Estilo para la fila de cabeceras
+            header_fill = PatternFill(start_color=header_color, end_color=header_color, fill_type="solid")
+            header_font = Font(bold=True, color="FFFFFF", size=10)
+
+            for cell in worksheet[1]:
+                cell.fill = header_fill
+                cell.font = header_font
+                cell.alignment = Alignment(horizontal="center", vertical="center", wrap_text=True)
+
+            worksheet.row_dimensions[1].height = 28
+
+            # Autoajuste dinámico de ancho de columnas
+            for col_idx, col in enumerate(df.columns, 1):
+                col_letter = openpyxl.utils.get_column_letter(col_idx)
+                longitud_max = max(df[col].astype(str).map(len).max() if not df.empty else 0, len(col))
+                worksheet.column_dimensions[col_letter].width = max(min(longitud_max + 4, 45), 12)
+
+        return response
