@@ -1,6 +1,7 @@
 import re
 from django.db import models
 from django.db.models import Q
+from django.db.models.functions import Lower
 from django.conf import settings
 from django.core.exceptions import ValidationError
 from django.core.validators import FileExtensionValidator
@@ -203,6 +204,12 @@ class Categoria(models.Model):
     class Meta:
         verbose_name = "Categoría"
         verbose_name_plural = "Categorías"
+        constraints = [
+            models.UniqueConstraint(
+                Lower('nombre'),
+                name='unique_categoria_nombre_case_insensitive',
+            ),
+        ]
 
     def __str__(self):
         return self.nombre
@@ -212,6 +219,13 @@ class Categoria(models.Model):
         # Normalización: quita espacios y convierte a mayúsculas
         if self.nombre:
             self.nombre = self.nombre.strip().upper()
+            duplicada = Categoria.objects.filter(
+                nombre=self.nombre
+            ).exclude(pk=self.pk).exists()
+            if duplicada:
+                raise ValidationError({
+                    'nombre': 'Ya existe una categoría con ese nombre.'
+                })
     
 #    def clean(self):
 #        super().clean()
