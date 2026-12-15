@@ -1049,7 +1049,10 @@ async function manejarEnvioRevisionSala(evento) {
 async function manejarEnvioRestablecerSala(evento) {
     const formRestablecer = evento.currentTarget;
 
-    if (!formRestablecer.closest('#modalRevisionSala')) {
+    // Los modales hijos viven en <body>, así que el contexto modal se detecta
+    // por el estado del modal de revisión (en la página completa no existe o no está abierto)
+    const modalRevision = document.getElementById('modalRevisionSala');
+    if (!modalRevision || !modalRevision.classList.contains('show')) {
         return;
     }
 
@@ -1077,6 +1080,7 @@ async function manejarEnvioRestablecerSala(evento) {
         cerrarModalRestablecer();
 
         limpiarFormularioTrasRestablecer();
+        window.recargarAlCerrarAvisoRevision = true;
         mostrarAvisoRevision(datos.mensaje, false);
 
         if (typeof actualizarTarjetaSala === 'function') {
@@ -1084,6 +1088,7 @@ async function manejarEnvioRestablecerSala(evento) {
         }
     } catch (error) {
         cerrarModalRestablecer();
+        window.recargarAlCerrarAvisoRevision = false;
         mostrarAvisoRevision(`No se pudo restablecer la revisión: ${error.message}`, true);
         if (botonConfirmar) botonConfirmar.disabled = false;
     }
@@ -1184,6 +1189,12 @@ function cerrarModalAvisoRevision() {
         modalEl.style.display = 'none';
         const backdrop = document.getElementById('modal-aviso-backdrop');
         if (backdrop) backdrop.remove();
+    }
+
+    // Si el aviso viene de un restablecer, al pulsar Okay se recarga la página
+    if (window.recargarAlCerrarAvisoRevision) {
+        window.recargarAlCerrarAvisoRevision = false;
+        window.location.reload();
     }
 }
 
