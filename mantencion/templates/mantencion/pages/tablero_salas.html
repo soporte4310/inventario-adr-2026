@@ -225,11 +225,13 @@
                                                     <div class="btn-group w-100 shadow-sm" role="group">
                                                         {% if ciclo.esta_cerrado %}
                                                             <!-- MODO SOLO LECTURA (Ciclo Cerrado) -->
-                                                            <a href="{% url 'mantencion:revisar_sala' sala.id %}" 
-                                                               class="btn btn-sm btn-light border text-dark" 
-                                                               title="Ver detalle del checklist">
+                                                            <button type="button" 
+                                                                    id="btn-ver-sala-{{ sala.id }}"
+                                                                    class="btn btn-sm btn-light border text-dark" 
+                                                                    onclick="abrirModalRevision('{{ sala.id }}', '{{ sala.ubicacion.nombre }}')"
+                                                                    title="Ver detalle del checklist">
                                                                 <i class="fas fa-eye text-secondary me-1"></i> Ver
-                                                            </a>
+                                                            </button>
 
                                                             {% if sala.video_evidencia_url %}
                                                                 <button type="button" 
@@ -250,12 +252,14 @@
 
                                                         {% else %}
                                                             <!-- MODO OPERATIVO (Ciclo En Curso) -->
-                                                            <a href="{% url 'mantencion:revisar_sala' sala.id %}" 
-                                                               class="btn btn-sm {% if not sala.checklist_completado %}btn-danger fw-bold{% else %}btn-light border text-dark{% endif %}" 
-                                                               title="Completar o editar el checklist">
+                                                            <button type="button" 
+                                                                    id="btn-revisar-sala-{{ sala.id }}"
+                                                                    class="btn btn-sm {% if not sala.checklist_completado %}btn-danger fw-bold{% else %}btn-light border text-dark{% endif %}" 
+                                                                    onclick="abrirModalRevision('{{ sala.id }}', '{{ sala.ubicacion.nombre }}')"
+                                                                    title="Completar o editar el checklist">
                                                                 <i class="fas {% if sala.checklist_completado %}fa-check text-success{% else %}fa-clipboard-check{% endif %} me-1"></i> 
                                                                 {% if not sala.checklist_completado %}Revisar{% else %}Editar{% endif %}
-                                                            </a>
+                                                            </button>
                                                         
                                                             <button type="button" 
                                                                     id="btn-video-sala-{{ sala.id }}"
@@ -390,7 +394,52 @@
     </div>
 </div>
 
+<!-- Modal de Revisión de Sala (carga el mismo formulario que revisar_sala.html sin redirigir) -->
+<div class="modal fade" id="modalRevisionSala" tabindex="-1" role="dialog" aria-hidden="true">
+    <div class="modal-dialog modal-dialog-centered modal-xl modal-dialog-scrollable" role="document">
+        <div class="modal-content border-0 shadow">
+
+            <div class="modal-header border-bottom py-3">
+                <div>
+                    <h5 class="modal-title h6 fw-bold mb-0">Revisión de Sala</h5>
+                    <span class="small text-muted" id="modal-revision-sala-nombre">Sala</span>
+                </div>
+                <button type="button" class="btn-close" onclick="cerrarModalRevision()" aria-label="Cerrar"></button>
+            </div>
+
+            <div class="modal-body p-3">
+
+                <!-- Estado 1: Cargando formulario -->
+                <div id="modal-revision-loading" class="text-center py-5">
+                    <div class="spinner-border text-danger mb-2" role="status" style="width: 2.2rem; height: 2.2rem;"></div>
+                    <div class="small fw-bold text-dark">Cargando formulario de revisión...</div>
+                </div>
+
+                <!-- Estado 2: Contenido del formulario -->
+                <div id="modal-revision-contenido" class="d-none"></div>
+
+                <!-- Estado 3: Error de carga -->
+                <div id="modal-revision-error" class="d-none text-center py-4">
+                    <div class="text-danger mb-1"><i class="fas fa-exclamation-circle fa-2x"></i></div>
+                    <div class="small fw-bold text-danger">No se pudo cargar la revisión</div>
+                    <span class="text-muted d-block small" id="modal-revision-error-desc">Verifica tu conexión e inténtalo nuevamente.</span>
+                </div>
+
+            </div>
+
+        </div>
+    </div>
+</div>
+
 <style>
+/* Fondo más oscuro para enfocar los modales (revisión, confirmación y aviso) */
+.modal-backdrop {
+    --bs-backdrop-opacity: 0.78;
+}
+.modal-backdrop.show {
+    opacity: 0.78;
+}
+
 /* Acordeones independientes */
 .accordion-content-custom {
     display: none;
@@ -618,6 +667,191 @@ function cerrarModalSeguro() {
     if (backdrop) backdrop.remove();
 }
 
+// ==========================================
+// 2.1 MODAL DE REVISIÓN DE SALA (MISMO PATRÓN QUE EL MODAL DE VIDEO)
+// ==========================================
+let salaRevisionActivaId = null;
+
+function abrirModalRevision(salaId, nombreSala) {
+    salaRevisionActivaId = salaId;
+
+    // Eliminar los modales hijos del contenido anterior que fueron movidos a <body>
+    ['modalRestablecerRevision', 'modalAvisoRevision', 'modalVerVideoEvidencia'].forEach(idModal => {
+        const modalAnterior = document.getElementById(idModal);
+        if (modalAnterior && modalAnterior.parentElement === document.body) {
+            modalAnterior.remove();
+        }
+    });
+
+    document.getElementById('modal-revision-sala-nombre').innerText = nombreSala;
+
+    const estadoCargando = document.getElementById('modal-revision-loading');
+    const estadoContenido = document.getElementById('modal-revision-contenido');
+    const estadoError = document.getElementById('modal-revision-error');
+
+    estadoError.classList.add('d-none');
+    estadoContenido.classList.add('d-none');
+    estadoContenido.innerHTML = '';
+    estadoCargando.classList.remove('d-none');
+
+    const modalEl = document.getElementById('modalRevisionSala');
+
+    // Apertura segura del modal (compatible con y sin Bootstrap JS)
+    if (window.bootstrap && bootstrap.Modal) {
+        const instanciaModal = bootstrap.Modal.getInstance(modalEl) || new bootstrap.Modal(modalEl);
+        instanciaModal.show();
+    } else if (window.$ && $.fn.modal) {
+        $(modalEl).modal('show');
+    } else {
+        modalEl.style.display = 'block';
+        modalEl.classList.add('show');
+        document.body.classList.add('modal-open');
+
+        let backdrop = document.getElementById('custom-modal-revision-backdrop');
+        if (!backdrop) {
+            backdrop = document.createElement('div');
+            backdrop.id = 'custom-modal-revision-backdrop';
+            backdrop.className = 'modal-backdrop fade show';
+            document.body.appendChild(backdrop);
+        }
+    }
+
+    cargarFormularioRevision(salaId);
+}
+
+function cerrarModalRevision() {
+    const modalEl = document.getElementById('modalRevisionSala');
+    if (!modalEl) return;
+
+    if (window.bootstrap && bootstrap.Modal) {
+        const instanciaModal = bootstrap.Modal.getInstance(modalEl);
+        if (instanciaModal) instanciaModal.hide();
+    } else if (window.$ && $.fn.modal) {
+        $(modalEl).modal('hide');
+    }
+
+    modalEl.style.display = 'none';
+    modalEl.classList.remove('show');
+    document.body.classList.remove('modal-open');
+    const backdrop = document.getElementById('custom-modal-revision-backdrop');
+    if (backdrop) backdrop.remove();
+}
+
+async function cargarFormularioRevision(salaId) {
+    const estadoCargando = document.getElementById('modal-revision-loading');
+    const estadoContenido = document.getElementById('modal-revision-contenido');
+    const estadoError = document.getElementById('modal-revision-error');
+
+    try {
+        const respuesta = await fetch(`/mantencion/salas/revision/${salaId}/`, {
+            headers: { 'X-Requested-With': 'XMLHttpRequest' }
+        });
+
+        if (!respuesta.ok) {
+            throw new Error(`HTTP ${respuesta.status}`);
+        }
+
+        const html = await respuesta.text();
+        estadoContenido.innerHTML = html;
+        ejecutarScriptsFragmento(estadoContenido);
+
+        estadoCargando.classList.add('d-none');
+        estadoContenido.classList.remove('d-none');
+    } catch (error) {
+        estadoCargando.classList.add('d-none');
+        document.getElementById('modal-revision-error-desc').innerText =
+            `No se pudo cargar la revisión (${error.message}).`;
+        estadoError.classList.remove('d-none');
+    }
+}
+
+// Un fragmento inyectado con innerHTML no ejecuta sus <script>: los clonamos para activarlos
+function ejecutarScriptsFragmento(contenedor) {
+    contenedor.querySelectorAll('script').forEach(scriptOriginal => {
+        const scriptNuevo = document.createElement('script');
+        if (scriptOriginal.src) {
+            scriptNuevo.src = scriptOriginal.src;
+        } else {
+            scriptNuevo.textContent = scriptOriginal.textContent;
+        }
+        scriptOriginal.replaceWith(scriptNuevo);
+    });
+}
+
+function mostrarToastMantencion(mensaje, tipo) {
+    const alerta = document.createElement('div');
+    const esAdvertencia = tipo === 'warning';
+    alerta.className = `alert alert-${esAdvertencia ? 'warning' : 'success'} shadow position-fixed top-0 start-50 translate-middle-x mt-3`;
+    alerta.style.zIndex = '2000';
+    alerta.style.maxWidth = '540px';
+    alerta.innerHTML = `<i class="fas ${esAdvertencia ? 'fa-exclamation-triangle' : 'fa-check-circle'} me-2"></i>${mensaje}`;
+    document.body.appendChild(alerta);
+    setTimeout(() => alerta.remove(), 4000);
+}
+
+// Actualiza la tarjeta del tablero al cambiar el estado de la sala
+// (reutilizada por la subida de video y por el guardado del checklist)
+function actualizarTarjetaSala(salaId, estadoGeneral, checklistCompletado, tieneVideo) {
+    const cardSala = document.getElementById(`card-sala-${salaId}`);
+    const badgeEstado = document.getElementById(`badge-estado-sala-${salaId}`);
+
+    if (cardSala && badgeEstado) {
+        cardSala.classList.remove('card-sala-pendiente', 'card-sala-operativa', 'card-sala-observacion', 'card-sala-critica');
+
+        if (estadoGeneral === 'OPERATIVA') {
+            cardSala.classList.add('card-sala-operativa');
+            badgeEstado.innerHTML = `<span class="badge bg-success shadow-sm" style="font-size: 0.7rem;"><i class="fas fa-check me-1"></i> Operativa</span>`;
+        } else if (estadoGeneral === 'OBSERVACION') {
+            cardSala.classList.add('card-sala-observacion');
+            badgeEstado.innerHTML = `<span class="badge bg-warning text-dark shadow-sm" style="font-size: 0.7rem;"><i class="fas fa-exclamation-triangle me-1"></i> Con Obs.</span>`;
+        } else if (estadoGeneral === 'CRITICA') {
+            cardSala.classList.add('card-sala-critica');
+            badgeEstado.innerHTML = `<span class="badge bg-danger shadow-sm" style="font-size: 0.7rem;"><i class="fas fa-times-circle me-1"></i> Crítica</span>`;
+        } else if (checklistCompletado && !tieneVideo) {
+            cardSala.classList.add('card-sala-pendiente');
+            badgeEstado.innerHTML = `<span class="badge bg-warning-subtle text-warning-emphasis border border-warning-subtle" style="font-size: 0.7rem;"><i class="fas fa-video me-1"></i> Falta Video</span>`;
+        } else if (tieneVideo && !checklistCompletado) {
+            cardSala.classList.add('card-sala-pendiente');
+            badgeEstado.innerHTML = `<span class="badge bg-light text-primary border border-primary-subtle" style="font-size: 0.7rem;"><i class="fas fa-clipboard-list me-1"></i> Falta Checklist</span>`;
+        } else {
+            cardSala.classList.add('card-sala-pendiente');
+            badgeEstado.innerHTML = `<span class="badge bg-light text-secondary border" style="font-size: 0.7rem;"><i class="far fa-clock me-1"></i> Pendiente</span>`;
+        }
+    }
+
+    // Actualizar el botón Revisar/Editar de la tarjeta (solo existe en ciclos abiertos)
+    const botonRevisar = document.getElementById(`btn-revisar-sala-${salaId}`);
+    if (botonRevisar) {
+        if (checklistCompletado) {
+            botonRevisar.className = 'btn btn-sm btn-light border text-dark';
+            botonRevisar.innerHTML = '<i class="fas fa-check text-success me-1"></i> Editar';
+        } else {
+            botonRevisar.className = 'btn btn-sm btn-danger fw-bold';
+            botonRevisar.innerHTML = '<i class="fas fa-clipboard-check me-1"></i> Revisar';
+        }
+    }
+
+    // Si la sala quedó sin video (ej: tras restablecer), devolver badge y botón de video a su estado vacío
+    if (!tieneVideo) {
+        const nombreSalaTarjeta = cardSala && cardSala.querySelector('h6')
+            ? cardSala.querySelector('h6').innerText.trim()
+            : '';
+
+        const badgeVideo = document.getElementById(`badge-video-status-${salaId}`);
+        if (badgeVideo) {
+            badgeVideo.innerHTML = `<span class="badge bg-warning-subtle text-warning-emphasis border border-warning-subtle" style="font-size: 0.7rem;"><i class="fas fa-video-slash me-1"></i> Sin Video</span>`;
+        }
+
+        const botonVideo = document.getElementById(`btn-video-sala-${salaId}`);
+        if (botonVideo) {
+            botonVideo.className = checklistCompletado
+                ? 'btn btn-sm btn-danger fw-bold'
+                : 'btn btn-sm btn-outline-secondary';
+            botonVideo.setAttribute('onclick', `abrirModalEvidencia('${salaId}', '${nombreSalaTarjeta}', '')`);
+        }
+    }
+}
+
 function triggerSelectorVideo() {
     // Al no tener capture="environment", el teléfono abre el menú: Cámara o Galería
     document.getElementById('modal-file-input').click();
@@ -815,27 +1049,8 @@ function finalizarCargaExitosa(videoUrl, thumbUrl, estadoGeneral, checklistCompl
         btnVideo.setAttribute('onclick', `abrirModalEvidencia('${salaActivaId}', '${nombreSala}', '${videoUrl}')`);
     }
 
-    // 3. Actualizar borde de la tarjeta y badge de estado general si el checklist ya estaba listo
-    const cardSala = document.getElementById(`card-sala-${salaActivaId}`);
-    const badgeEstado = document.getElementById(`badge-estado-sala-${salaActivaId}`);
-
-    if (cardSala && badgeEstado) {
-        cardSala.classList.remove('card-sala-pendiente', 'card-sala-operativa', 'card-sala-observacion', 'card-sala-critica');
-
-        if (estadoGeneral === 'OPERATIVA') {
-            cardSala.classList.add('card-sala-operativa');
-            badgeEstado.innerHTML = `<span class="badge bg-success shadow-sm" style="font-size: 0.7rem;"><i class="fas fa-check me-1"></i> Operativa</span>`;
-        } else if (estadoGeneral === 'OBSERVACION') {
-            cardSala.classList.add('card-sala-observacion');
-            badgeEstado.innerHTML = `<span class="badge bg-warning text-dark shadow-sm" style="font-size: 0.7rem;"><i class="fas fa-exclamation-triangle me-1"></i> Con Obs.</span>`;
-        } else if (estadoGeneral === 'CRITICA') {
-            cardSala.classList.add('card-sala-critica');
-            badgeEstado.innerHTML = `<span class="badge bg-danger shadow-sm" style="font-size: 0.7rem;"><i class="fas fa-times-circle me-1"></i> Crítica</span>`;
-        } else {
-            cardSala.classList.add('card-sala-pendiente');
-            badgeEstado.innerHTML = `<span class="badge bg-light text-primary border border-primary-subtle" style="font-size: 0.7rem;"><i class="fas fa-clipboard-list me-1"></i> Falta Checklist</span>`;
-        }
-    }
+    // 3. Actualizar borde de la tarjeta y badge de estado general
+    actualizarTarjetaSala(salaActivaId, estadoGeneral, checklistCompletado, true);
 }
 
 function mostrarErrorModal(msg) {

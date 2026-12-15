@@ -554,6 +554,8 @@ class FormularioRevisionSalaView(LoginRequiredMixin, PermissionRequiredMixin, Ci
     permission_required = 'mantencion.change_revisionsala'
     revision_model = RevisionSala
     permitir_lectura_get = True
+    PLANTILLA_COMPLETA = 'mantencion/pages/revisar_sala.html'
+    PLANTILLA_PARCIAL = 'mantencion/pages/parciales/_revision_sala_contenido.html'
 
     def get_proyector_inventario(self, ubicacion):
         """Busca el proyector que el inventario general registra actualmente en esta sala."""
@@ -586,7 +588,6 @@ class FormularioRevisionSalaView(LoginRequiredMixin, PermissionRequiredMixin, Ci
         )
 
         solo_lectura = revision.ciclo.esta_cerrado
-        print(f"solo_lectura = {solo_lectura}")
         proyectores_inventario = self.get_proyectores_inventario(revision.ubicacion)
         ids_en_inventario = [p.id for p in proyectores_inventario]
 
@@ -611,6 +612,7 @@ class FormularioRevisionSalaView(LoginRequiredMixin, PermissionRequiredMixin, Ci
             for field in form.fields.values():
                 field.disabled = True
 
+        es_modal = self.es_peticion_json(request)
         context = {
             'revision': revision,
             'ciclo': revision.ciclo,
@@ -621,13 +623,16 @@ class FormularioRevisionSalaView(LoginRequiredMixin, PermissionRequiredMixin, Ci
             'hay_multiples': len(proyectores_inventario) > 1,
             'hay_discrepancia': hay_discrepancia,
             'solo_lectura': solo_lectura,
+            'es_modal': es_modal,
             'form': form,
             'titulo': f"Detalle Revisión {revision.ubicacion.nombre}" if solo_lectura else f"Revisión {revision.ubicacion.nombre}",
         }
-        return render(request, 'mantencion/pages/revisar_sala.html', context)
+        plantilla = self.PLANTILLA_PARCIAL if es_modal else self.PLANTILLA_COMPLETA
+        return render(request, plantilla, context)
 
     def post(self, request, pk):
         revision = self.revision
+        es_modal = self.es_peticion_json(request)
 
         form = RevisionSalaForm(request.POST, instance=revision)
         if form.is_valid():
@@ -662,17 +667,30 @@ class FormularioRevisionSalaView(LoginRequiredMixin, PermissionRequiredMixin, Ci
             )
 
             if rev.tiene_video:
-                messages.success(
-                    request,
-                    f"Revisión de {revision.ubicacion.nombre} completada exitosamente como '{rev.get_estado_general_display()}'."
-                )
+                mensaje = f"Revisión de {revision.ubicacion.nombre} completada exitosamente como '{rev.get_estado_general_display()}'."
+                tipo_mensaje = 'success'
             else:
-                messages.warning(
-                    request,
-                    f"Checklist de {revision.ubicacion.nombre} guardado. Falta subir el video de evidencia para completar la revisión."
-                )
+                mensaje = f"Checklist de {revision.ubicacion.nombre} guardado. Falta subir el video de evidencia para completar la revisión."
+                tipo_mensaje = 'warning'
+
+            if es_modal:
+                return JsonResponse({
+                    'ok': True,
+                    'estado_general': rev.estado_general,
+                    'estado_display': rev.get_estado_general_display(),
+                    'checklist_completado': rev.checklist_completado,
+                    'tiene_video': rev.tiene_video,
+                    'mensaje': mensaje,
+                    'tipo': tipo_mensaje,
+                })
+
+            if rev.tiene_video:
+                messages.success(request, mensaje)
+            else:
+                messages.warning(request, mensaje)
             return redirect('mantencion:tablero_salas', ciclo_id=revision.ciclo_id)
 
+        proyectores_inventario = self.get_proyectores_inventario(revision.ubicacion)
         proyector_inventario = self.get_proyector_inventario(revision.ubicacion)
         context = {
             'revision': revision,
@@ -680,11 +698,16 @@ class FormularioRevisionSalaView(LoginRequiredMixin, PermissionRequiredMixin, Ci
             'ubicacion': revision.ubicacion,
             'proyector_actual': revision.proyector,
             'proyector_inventario': proyector_inventario,
+            'proyectores_sala': proyectores_inventario,
+            'hay_multiples': len(proyectores_inventario) > 1,
             'hay_discrepancia': (revision.proyector_id != (proyector_inventario.id if proyector_inventario else None)),
+            'solo_lectura': False,
+            'es_modal': es_modal,
             'form': form,
             'titulo': f"Revisión {revision.ubicacion.nombre}",
         }
-        return render(request, 'mantencion/pages/revisar_sala.html', context)
+        plantilla = self.PLANTILLA_PARCIAL if es_modal else self.PLANTILLA_COMPLETA
+        return render(request, plantilla, context, status=422 if es_modal else 200)
 
 
 
@@ -699,8 +722,14 @@ class RestablecerRevisionSalaView(LoginRequiredMixin, PermissionRequiredMixin, C
 
     def post(self, request, pk):
         revision = self.revision
+        es_modal = self.es_peticion_json(request)
 
         if revision.ciclo.estado == CicloRevision.EstadoCiclo.FINALIZADO:
+            if es_modal:
+                return JsonResponse({
+                    'ok': False,
+                    'error': "No es posible restablecer una sala de un ciclo ya cerrado.",
+                }, status=403)
             messages.error(request, "No es posible restablecer una sala de un ciclo ya cerrado.")
             return redirect('mantencion:revisar_sala', pk=revision.id)
 
@@ -757,10 +786,22 @@ class RestablecerRevisionSalaView(LoginRequiredMixin, PermissionRequiredMixin, C
             revision_sala=revision
         )
 
-        messages.info(
-            request,
-            f"La revisión de la sala '{revision.ubicacion.nombre}' fue restablecida a Pendiente y se purgó la evidencia asociada."
+        mensaje_restablecer = (
+            f"La revisión de la sala '{revision.ubicacion.nombre}' fue restablecida a Pendiente "
+            "y se purgó la evidencia asociada."
         )
+
+        if es_modal:
+            return JsonResponse({
+                'ok': True,
+                'estado_general': RevisionSala.EstadoGeneralSala.PENDIENTE,
+                'checklist_completado': False,
+                'tiene_video': False,
+                'mensaje': mensaje_restablecer,
+                'tipo': 'info',
+            })
+
+        messages.info(request, mensaje_restablecer)
         return redirect('mantencion:revisar_sala', pk=revision.id)
 
 
