@@ -1088,6 +1088,47 @@ function colaDeSubidasLlena() {
     return contarSubidasPendientes() >= MAX_SUBIDAS_EN_COLA;
 }
 
+// ==========================================
+// 2.1 SCREEN WAKE LOCK: la pantalla no se apaga mientras se suben videos
+// ==========================================
+let sentinelWakelock = null;
+
+async function activarWakelockSubidas() {
+    // Si el navegador no soporta Wake Lock o la pestaña no esta visible, se sigue sin bloqueo
+    if (!('wakeLock' in navigator)) return;
+    if (sentinelWakelock || document.visibilityState !== 'visible') return;
+
+    try {
+        sentinelWakelock = await navigator.wakeLock.request('screen');
+        sentinelWakelock.addEventListener('release', function() {
+            sentinelWakelock = null;
+        });
+    } catch (error) {
+        // El sistema puede negar el permiso: la subida debe continuar igual
+        sentinelWakelock = null;
+    }
+}
+
+async function liberarWakelockSubidas() {
+    if (!sentinelWakelock) return;
+
+    const sentinelActual = sentinelWakelock;
+    sentinelWakelock = null;
+
+    try {
+        await sentinelActual.release();
+    } catch (error) {
+        // Sin accion: el sentinel ya estaba liberado
+    }
+}
+
+document.addEventListener('visibilitychange', function() {
+    // Al volver a la pestana el sentinel fue liberado por el navegador: se pide de nuevo
+    if (document.visibilityState === 'visible' && contarSubidasPendientes() > 0) {
+        activarWakelockSubidas();
+    }
+});
+
 function escaparHtml(texto) {
     const contenedor = document.createElement('div');
     contenedor.innerText = texto == null ? '' : String(texto);
@@ -1454,11 +1495,21 @@ function renderizarWidgetSubidas() {
     widget.classList.toggle('d-none', items.length === 0);
     // Reserva espacio al final de la pagina para que el widget fijo no tape contenido
     document.body.classList.toggle('con-widget-subidas', items.length > 0);
-    if (items.length === 0) return;
+    if (items.length === 0) {
+        liberarWakelockSubidas();
+        return;
+    }
 
     const activas = items.filter(item => item.estado !== 'exitoso' && item.estado !== 'error').length;
     const conError = items.filter(item => item.estado === 'error').length;
     const listas = items.filter(item => item.estado === 'exitoso').length;
+
+    // La pantalla permanece encendida solo mientras quede algo por subir
+    if (activas > 0) {
+        activarWakelockSubidas();
+    } else {
+        liberarWakelockSubidas();
+    }
 
     let titulo = `Subiendo videos (${activas})`;
     if (activas === 0 && conError > 0) titulo = `Subidas con error (${conError})`;
