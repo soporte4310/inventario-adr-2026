@@ -329,20 +329,7 @@
                     {% endif %}
                 </div>
 
-                <!-- Estado 2: Barra de Progreso Dinámica -->
-                <div id="m-state-uploading" class="py-3 d-none">
-                    <div class="spinner-border text-danger mb-2" role="status" style="width: 2.2rem; height: 2.2rem;"></div>
-                    <div class="small fw-bold text-dark mb-1">Subiendo y procesando video...</div>
-                    <div class="progress mx-auto shadow-sm my-2" style="height: 8px; max-width: 260px;">
-                        <div id="m-progress-bar" class="progress-bar progress-bar-striped progress-bar-animated bg-danger" style="width: 0%;"></div>
-                    </div>
-                    <span class="text-muted d-block small" id="m-progress-text">0% subido</span>
-                    <span class="text-muted d-block mt-2" style="font-size: 0.72rem;">
-                        <i class="fas fa-mobile-alt me-1 text-warning"></i> Mantén la pantalla encendida mientras se completa la subida
-                    </span>
-                </div>
-
-                <!-- Estado 3: Reproductor de Video Adjunto -->
+                <!-- Estado 2: Reproductor de Video Adjunto -->
                 <div id="m-state-success" class="d-none">
                     <div class="d-flex align-items-center justify-content-center gap-2 text-success mb-2">
                         <i class="fas fa-check-circle"></i>
@@ -351,13 +338,6 @@
                         </span>
                     </div>
                     <video id="m-video-player" controls class="rounded border w-100 shadow-sm mb-2" style="max-height: 240px;"></video>
-                </div>
-
-                <!-- Estado 4: Error -->
-                <div id="m-state-error" class="py-2 d-none">
-                    <div class="text-danger mb-1"><i class="fas fa-exclamation-circle fa-2x"></i></div>
-                    <div class="small fw-bold text-danger">Error al subir el video</div>
-                    <span class="text-muted d-block small" id="m-error-desc">Verifica tu conexión e inténtalo nuevamente.</span>
                 </div>
                 
                 {% if not ciclo.esta_cerrado %}
@@ -431,6 +411,24 @@
     </div>
 </div>
 
+<!-- Widget flotante de subidas de video (no bloquea la revisión) -->
+<div id="widget-subidas" class="widget-subidas d-none" role="status" aria-live="polite">
+    <div class="widget-subidas-header">
+        <span class="widget-subidas-titulo">
+            <i class="fas fa-cloud-upload-alt me-2"></i>
+            <span id="widget-subidas-titulo">Subiendo videos</span>
+        </span>
+        <button type="button" class="widget-subidas-cerrar" id="widget-subidas-cerrar" onclick="cerrarWidgetSubidas()" title="Cerrar panel de subidas" aria-label="Cerrar panel de subidas" disabled>&times;</button>
+    </div>
+    <div id="widget-subidas-lista" class="widget-subidas-lista"></div>
+    <div id="widget-subidas-pie" class="widget-subidas-pie d-none">
+        <span id="widget-subidas-restantes" class="widget-subidas-restantes">y 0 subida(s) más...</span>
+        <button type="button" class="widget-subidas-toggle collapsed" id="widget-subidas-toggle" onclick="alternarWidgetSubidas()" title="Expandir" aria-label="Expandir">
+            <i class="fas fa-chevron-down text-muted transition-icon"></i>
+        </button>
+    </div>
+</div>
+
 <style>
 /* Fondo más oscuro para enfocar los modales (revisión, confirmación y aviso) */
 .modal-backdrop {
@@ -499,6 +497,221 @@
 .text-success-emphasis { color: #0a3622 !important; }
 .bg-warning-subtle { background-color: #fff3cd !important; }
 .text-warning-emphasis { color: #664d03 !important; }
+
+/* ===================================================
+   WIDGET FLOTANTE DE SUBIDAS DE VIDEO
+   =================================================== */
+.widget-subidas {
+    position: fixed;
+    left: 16px;
+    bottom: 16px;
+    width: 469px;
+    max-width: calc(100vw - 32px);
+    background: #ffffff;
+    border: 2px solid #dc3545;
+    border-radius: 17px;
+    box-shadow: 0 0.5rem 1.5rem rgba(0, 0, 0, .18);
+    z-index: 1080;
+    overflow: hidden;
+}
+.widget-subidas-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: .7rem;
+    padding: .7rem 1.03rem;
+    background: #f8f9fa;
+    border-bottom: 1px solid #dee2e6;
+    font-size: 1.13rem;
+    font-weight: 700;
+    color: #212529;
+}
+.widget-subidas-titulo {
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+.widget-subidas-toggle {
+    border: 1px solid #ced4da;
+    background: #ffffff;
+    color: #495057;
+    border-radius: 8px;
+    line-height: 1;
+    padding: 0 .62rem;
+    font-size: 1.1rem;
+    height: 30px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+}
+.widget-subidas-toggle:hover { background: #f1f3f5; }
+/* Mismo giro del chevron que usan los acordeones de edificios y pisos */
+.widget-subidas-toggle .transition-icon {
+    transform: rotate(180deg);
+}
+.widget-subidas-toggle.collapsed .transition-icon {
+    transform: rotate(0deg);
+}
+.widget-subidas-pie {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: .6rem;
+    padding: .45rem 1.03rem;
+    border-top: 1px solid #f1f3f5;
+    font-size: .86rem;
+    color: #6c757d;
+}
+.widget-subidas-restantes {
+    flex: 1 1 auto;
+    min-width: 0;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+.widget-subidas-cerrar {
+    border: 1px solid #dc3545;
+    background: #ffffff;
+    color: #dc3545;
+    border-radius: 8px;
+    line-height: 1;
+    padding: 0 .62rem;
+    font-size: 1.1rem;
+    height: 30px;
+}
+.widget-subidas-cerrar:hover {
+    background: #dc3545;
+    color: #ffffff;
+}
+/* Cerrar solo se habilita cuando ya no quedan subidas pendientes */
+.widget-subidas-cerrar:disabled,
+.widget-subidas-cerrar:disabled:hover {
+    background: #ffffff;
+    color: #dc3545;
+    border-color: #f1b0b7;
+    opacity: .4;
+    cursor: not-allowed;
+}
+.widget-subidas-lista {
+    max-height: 68vh;
+    overflow-y: auto;
+}
+.widget-subida-item {
+    padding: .7rem 1.03rem;
+    border-bottom: 1px solid #f1f3f5;
+}
+.widget-subida-item:last-child { border-bottom: 0; }
+.widget-subida-item-error { background: #fdf7f7; }
+.widget-subida-fila {
+    display: flex;
+    align-items: center;
+    gap: .55rem;
+    font-size: 1.03rem;
+    color: #212529;
+}
+.widget-subida-nombre {
+    flex: 1 1 auto;
+    font-weight: 700;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+.widget-subida-porcentaje {
+    flex: 0 0 auto;
+    font-variant-numeric: tabular-nums;
+    color: #6c757d;
+    font-size: .97rem;
+}
+.widget-subida-accion {
+    flex: 0 0 auto;
+    border: 1px solid #ced4da;
+    background: #ffffff;
+    color: #495057;
+    border-radius: 8px;
+    width: 34px;
+    height: 30px;
+    line-height: 1;
+    font-size: .97rem;
+    padding: 0;
+}
+.widget-subida-accion:hover { background: #f1f3f5; }
+.widget-subida-progreso {
+    height: 8px;
+    background: #e9ecef;
+    border-radius: 999px;
+    overflow: hidden;
+    margin-top: .48rem;
+}
+.widget-subida-barra {
+    height: 100%;
+    width: 0;
+    transition: width .2s ease-in-out;
+}
+.widget-subida-mensaje {
+    margin-top: .35rem;
+    font-size: .94rem;
+    color: #6c757d;
+    line-height: 1.25;
+}
+.widget-subida-item-error .widget-subida-mensaje { color: #b02a37; }
+
+/* El widget esta fijo: se reserva espacio al final del scroll para que no tape contenido */
+body.con-widget-subidas { padding-bottom: 260px; }
+
+/* Con un modal abierto el widget no debe estorbar ni reservar espacio */
+body.modal-open.con-widget-subidas { padding-bottom: 0; }
+body.modal-open .widget-subidas { display: none; }
+
+/* En movil: anclado al borde inferior a todo el ancho, 15% mas compacto */
+@media (max-width: 767.98px) {
+    body.con-widget-subidas { padding-bottom: 42vh; }
+
+    .widget-subidas {
+        left: 0;
+        right: 0;
+        bottom: 0;
+        width: 100%;
+        max-width: 100%;
+        border-radius: 17px 17px 0 0;
+        border-bottom: 0;
+        padding-bottom: env(safe-area-inset-bottom, 0px);
+    }
+    .widget-subidas-header {
+        gap: .6rem;
+        padding: .6rem .88rem;
+        font-size: .96rem;
+    }
+    .widget-subidas-toggle,
+    .widget-subidas-cerrar {
+        padding: 0 .53rem;
+        font-size: .94rem;
+        height: 26px;
+    }
+    .widget-subidas-lista { max-height: 32vh; }
+    .widget-subida-item { padding: .6rem .88rem; }
+    .widget-subida-fila {
+        gap: .47rem;
+        font-size: .88rem;
+    }
+    .widget-subida-porcentaje { font-size: .82rem; }
+    .widget-subida-accion {
+        width: 29px;
+        height: 26px;
+        font-size: .82rem;
+    }
+    .widget-subida-progreso {
+        height: 7px;
+        margin-top: .41rem;
+    }
+    .widget-subida-mensaje {
+        margin-top: .3rem;
+        font-size: .8rem;
+    }
+    .widget-subidas-pie {
+        padding: .38rem .88rem;
+        font-size: .73rem;
+    }
+}
 </style>
 
 <script>
@@ -593,14 +806,8 @@ function abrirModalEvidencia(salaId, nombreSala, videoUrl) {
     document.getElementById('modal-sala-nombre').innerText = nombreSala;
     
     const sEmpty = document.getElementById('m-state-empty');
-    const sUpload = document.getElementById('m-state-uploading');
     const sSuccess = document.getElementById('m-state-success');
-    const sError = document.getElementById('m-state-error');
     const player = document.getElementById('m-video-player');
-
-    sUpload.classList.add('d-none');
-    sError.classList.add('d-none');
-    setBotonesModalDisabled(false);
 
     // Limpiar inputs de archivo para permitir seleccionar el mismo archivo si se desea reintentar
     const inputCamara = document.getElementById('input-video-camara');
@@ -857,67 +1064,204 @@ function triggerSelectorVideo() {
     document.getElementById('modal-file-input').click();
 }
 
-async function procesarVideoModal(input) {
-    if (!input.files || input.files.length === 0) return;
-    const file = input.files[0];
+// ==========================================
+// 2.2 COLA DE SUBIDAS DE VIDEO EN SEGUNDO PLANO
+// ==========================================
+const MAX_SUBIDAS_VISIBLES_CONTRAIDO = 2;
+// Defensa: tope de videos esperando subida, para no saturar el cluster de videos
+const MAX_SUBIDAS_EN_COLA = 5;
+const subidasEnCurso = new Map();
+const colaEsperaSubidas = [];
+let subidaActivaId = null;
+let siguienteIdSubida = 1;
+let widgetSubidasExpandido = false;
 
-    // 1. Validación rápida de formato y peso en cliente
-    const errorMsg = validarArchivoEnCliente(file);
-    if (errorMsg) {
-        mostrarErrorModal(errorMsg);
-        return;
-    }
+function contarSubidasPendientes() {
+    let pendientes = 0;
+    subidasEnCurso.forEach(item => {
+        if (item.estado !== 'exitoso' && item.estado !== 'error') pendientes += 1;
+    });
+    return pendientes;
+}
 
-    const sEmpty = document.getElementById('m-state-empty');
-    const sUpload = document.getElementById('m-state-uploading');
-    const sSuccess = document.getElementById('m-state-success');
-    const sError = document.getElementById('m-state-error');
+function colaDeSubidasLlena() {
+    return contarSubidasPendientes() >= MAX_SUBIDAS_EN_COLA;
+}
 
-    sEmpty.classList.add('d-none');
-    sSuccess.classList.add('d-none');
-    sError.classList.add('d-none');
-    sUpload.classList.remove('d-none');
-    setBotonesModalDisabled(true);
+// ==========================================
+// 2.1 SCREEN WAKE LOCK: la pantalla no se apaga mientras se suben videos
+// ==========================================
+let sentinelWakelock = null;
 
-    // 2. Validar duración y capturar primer frame en memoria
-    document.getElementById('m-progress-text').innerText = 'Verificando duración y generando vista previa...';
-    const resultado = await validarYCapturarPrimerFrame(file);
+async function activarWakelockSubidas() {
+    // Si el navegador no soporta Wake Lock o la pestaña no esta visible, se sigue sin bloqueo
+    if (!('wakeLock' in navigator)) return;
+    if (sentinelWakelock || document.visibilityState !== 'visible') return;
 
-    if (resultado.errorDuracion) {
-        mostrarErrorModal(resultado.errorDuracion);
-        return;
-    }
-
-    // 3. Subir solo si pasó todas las validaciones
-    if (ES_DESARROLLO) {
-        await subirVideoLocalAjax(file, resultado.blob);
-    } else {
-        await subirVideoCloudinaryAjax(file, resultado.blob);
+    try {
+        sentinelWakelock = await navigator.wakeLock.request('screen');
+        sentinelWakelock.addEventListener('release', function() {
+            sentinelWakelock = null;
+        });
+    } catch (error) {
+        // El sistema puede negar el permiso: la subida debe continuar igual
+        sentinelWakelock = null;
     }
 }
 
-function subirVideoLocalAjax(file, thumbnailBlob) {
+async function liberarWakelockSubidas() {
+    if (!sentinelWakelock) return;
+
+    const sentinelActual = sentinelWakelock;
+    sentinelWakelock = null;
+
+    try {
+        await sentinelActual.release();
+    } catch (error) {
+        // Sin accion: el sentinel ya estaba liberado
+    }
+}
+
+document.addEventListener('visibilitychange', function() {
+    // Al volver a la pestana el sentinel fue liberado por el navegador: se pide de nuevo
+    if (document.visibilityState === 'visible' && contarSubidasPendientes() > 0) {
+        activarWakelockSubidas();
+    }
+});
+
+function escaparHtml(texto) {
+    const contenedor = document.createElement('div');
+    contenedor.innerText = texto == null ? '' : String(texto);
+    return contenedor.innerHTML;
+}
+
+function encolarSubidaVideo(salaId, nombreSala, archivo) {
+    const item = {
+        id: siguienteIdSubida++,
+        salaId: salaId,
+        nombreSala: nombreSala,
+        archivo: archivo,
+        miniaturaBlob: null,
+        estado: 'validando',
+        porcentaje: 0,
+        mensaje: 'Verificando duración y generando vista previa...',
+        reintentable: false,
+        xhr: null
+    };
+    subidasEnCurso.set(item.id, item);
+    renderizarWidgetSubidas();
+    return item;
+}
+
+async function procesarVideoModal(input) {
+    if (!input.files || input.files.length === 0) return;
+
+    const archivoSeleccionado = input.files[0];
+    const salaIdCapturada = salaActivaId;
+    const nombreSalaCapturado = document.getElementById('modal-sala-nombre').innerText;
+
+    // Defensa de la cola: si ya hay 5 videos esperando, no se acepta uno más
+    if (colaDeSubidasLlena()) {
+        input.value = '';
+        mostrarToastMantencion(
+            `Ya hay ${MAX_SUBIDAS_EN_COLA} videos en cola. Espera a que termine alguno antes de agregar otro.`,
+            'warning'
+        );
+        return;
+    }
+
+    // El modal se cierra de inmediato: la subida continúa en el widget flotante
+    cerrarModalSeguro();
+    input.value = '';
+
+    const item = encolarSubidaVideo(salaIdCapturada, nombreSalaCapturado, archivoSeleccionado);
+
+    // 1. Validación rápida de formato y peso en cliente
+    const errorFormato = validarArchivoEnCliente(archivoSeleccionado);
+    if (errorFormato) {
+        marcarSubidaConError(item.id, errorFormato, false);
+        return;
+    }
+
+    // 2. Validar duración y capturar primer frame en memoria
+    const resultado = await validarYCapturarPrimerFrame(archivoSeleccionado);
+    if (!subidasEnCurso.has(item.id)) return;
+
+    if (resultado.errorDuracion) {
+        marcarSubidaConError(item.id, resultado.errorDuracion, false);
+        return;
+    }
+
+    // 3. Encolar la subida efectiva
+    item.miniaturaBlob = resultado.blob;
+    iniciarSubida(item.id);
+}
+
+function iniciarSubida(idSubida) {
+    const item = subidasEnCurso.get(idSubida);
+    if (!item) return;
+
+    // Solo se sube un video a la vez: el resto espera su turno en la cola
+    if (subidaActivaId !== null) {
+        actualizarItemSubida(idSubida, { estado: 'en_cola', porcentaje: 0, mensaje: '' });
+        if (!colaEsperaSubidas.includes(idSubida)) colaEsperaSubidas.push(idSubida);
+        return;
+    }
+
+    subidaActivaId = idSubida;
+    actualizarItemSubida(idSubida, { estado: 'subiendo', porcentaje: 0, mensaje: '', reintentable: false });
+
+    if (ES_DESARROLLO) {
+        subirVideoLocalAjax(item);
+    } else {
+        subirVideoCloudinaryAjax(item);
+    }
+}
+
+function liberarSubidaActiva(idSubidaLiberada) {
+    if (subidaActivaId !== idSubidaLiberada) return;
+    subidaActivaId = null;
+
+    while (colaEsperaSubidas.length > 0) {
+        const siguienteId = colaEsperaSubidas.shift();
+        if (subidasEnCurso.has(siguienteId)) {
+            iniciarSubida(siguienteId);
+            return;
+        }
+    }
+}
+
+function conectarProgresoSubida(xhr, idSubida) {
+    xhr.upload.onprogress = function(evento) {
+        if (!evento.lengthComputable) return;
+        const porcentaje = Math.round((evento.loaded / evento.total) * 100);
+        actualizarItemSubida(idSubida, { porcentaje: porcentaje });
+    };
+}
+
+function subirVideoLocalAjax(item) {
     const formData = new FormData();
-    formData.append('file', file);
-    if (thumbnailBlob) {
-        formData.append('thumbnail', thumbnailBlob, 'thumbnail.jpg');
+    formData.append('file', item.archivo);
+    if (item.miniaturaBlob) {
+        formData.append('thumbnail', item.miniaturaBlob, 'thumbnail.jpg');
     }
 
     const xhr = new XMLHttpRequest();
-    xhr.open('POST', `/mantencion/api/subir-video-local/${salaActivaId}/`);
-    
+    xhr.open('POST', `/mantencion/api/subir-video-local/${item.salaId}/`);
+
     const csrftoken = getCookie('csrftoken');
     if (csrftoken) xhr.setRequestHeader('X-CSRFToken', csrftoken);
 
-    actualizarProgresoModal(xhr);
+    item.xhr = xhr;
+    conectarProgresoSubida(xhr, item.id);
 
     xhr.onload = function() {
         if (xhr.status === 200) {
             try {
                 const data = JSON.parse(xhr.responseText);
-                finalizarCargaExitosa(data.secure_url, data.thumb_url, data.estado_general, data.checklist_completado);
+                finalizarSubidaExitosa(item.id, data.secure_url, data.thumb_url, data.estado_general, data.checklist_completado);
             } catch (e) {
-                mostrarErrorModal('Respuesta del servidor inválida.');
+                marcarSubidaConError(item.id, 'Respuesta del servidor inválida.', true);
             }
         } else {
             let detalle = `HTTP ${xhr.status}`;
@@ -925,27 +1269,27 @@ function subirVideoLocalAjax(file, thumbnailBlob) {
                 const errData = JSON.parse(xhr.responseText);
                 if (errData.error) detalle = errData.error;
             } catch (e) {}
-            mostrarErrorModal(`Error al subir: ${detalle}`);
+            marcarSubidaConError(item.id, `Error al subir: ${detalle}`, true);
         }
     };
 
     xhr.onerror = function() {
-        mostrarErrorModal('Fallo de red o conexión interrumpida.');
+        marcarSubidaConError(item.id, 'Fallo de red o conexión interrumpida.', true);
     };
 
     xhr.send(formData);
 }
 
-async function subirVideoCloudinaryAjax(file, thumbnailBlob) {
+async function subirVideoCloudinaryAjax(item) {
     try {
-        const authRes = await fetch(`{% url 'mantencion:firmar_cloudinary' %}?sala_id=${salaActivaId}`);
+        const authRes = await fetch(`{% url 'mantencion:firmar_cloudinary' %}?sala_id=${item.salaId}`);
         if (!authRes.ok) {
             throw new Error('No se pudo obtener la firma de autenticación.');
         }
         const authData = await authRes.json();
             
         const formData = new FormData();
-        formData.append('file', file);
+        formData.append('file', item.archivo);
         formData.append('api_key', authData.api_key);
         formData.append('timestamp', authData.timestamp);
         formData.append('signature', authData.signature);
@@ -962,19 +1306,21 @@ async function subirVideoCloudinaryAjax(file, thumbnailBlob) {
         const xhr = new XMLHttpRequest();
         xhr.open('POST', `https://api.cloudinary.com/v1_1/${authData.cloud_name}/video/upload`);
 
-        actualizarProgresoModal(xhr);
+        item.xhr = xhr;
+        conectarProgresoSubida(xhr, item.id);
 
         xhr.onload = async function() {
             try {
                 if (xhr.status === 200) {
                     const data = JSON.parse(xhr.responseText);
-                    document.getElementById('m-progress-text').innerText = 'Guardando evidencia en el sistema...';
+                    actualizarItemSubida(item.id, { mensaje: 'Guardando evidencia en el sistema...' });
                     
                     // Asociar la URL y miniatura en Django
-                    const resAsociar = await asociarUrlASala(salaActivaId, data.secure_url, thumbnailBlob);
+                    const resAsociar = await asociarUrlASala(item.salaId, data.secure_url, item.miniaturaBlob);
                     
-                    finalizarCargaExitosa(
-                        data.secure_url, 
+                    finalizarSubidaExitosa(
+                        item.id,
+                        data.secure_url,
                         resAsociar ? resAsociar.thumb_url : '',
                         resAsociar ? resAsociar.estado_general : 'PENDIENTE',
                         resAsociar ? resAsociar.checklist_completado : false
@@ -987,45 +1333,233 @@ async function subirVideoCloudinaryAjax(file, thumbnailBlob) {
                             detalle = errCloudinary.error.message;
                         }
                     } catch(e) {}
-                    mostrarErrorModal(`Error al subir a Cloudinary: ${detalle}`);
+                    marcarSubidaConError(item.id, `Error al subir a Cloudinary: ${detalle}`, true);
                 }
             } catch (errorInterno) {
-                mostrarErrorModal(`Video subido a la nube, pero falló el registro: ${errorInterno.message}`);
+                marcarSubidaConError(item.id, `Video subido a la nube, pero falló el registro: ${errorInterno.message}`, true);
             }
         };
 
         xhr.onerror = function() {
-            mostrarErrorModal('Fallo de conexión al enviar el video a Cloudinary.');
+            marcarSubidaConError(item.id, 'Fallo de conexión al enviar el video a Cloudinary.', true);
         };
 
         xhr.send(formData);
 
     } catch (e) {
-        mostrarErrorModal(`Error en el proceso de subida: ${e.message}`);
+        marcarSubidaConError(item.id, `Error en el proceso de subida: ${e.message}`, true);
     }
 }
 
-function actualizarProgresoModal(xhr) {
-    const bar = document.getElementById('m-progress-bar');
-    const text = document.getElementById('m-progress-text');
+function actualizarItemSubida(idSubida, cambios) {
+    const item = subidasEnCurso.get(idSubida);
+    if (!item) return;
 
-    xhr.upload.onprogress = function(e) {
-        if (e.lengthComputable) {
-            const percent = Math.round((e.loaded / e.total) * 100);
-            bar.style.width = percent + '%';
-            text.innerText = percent + '% subido...';
-        }
-    };
+    // Solo el porcentaje se actualiza en caliente; cualquier otro cambio redibuja la lista
+    const requiereRedibujado = Object.keys(cambios).some(clave => clave !== 'porcentaje');
+
+    Object.assign(item, cambios);
+
+    if (requiereRedibujado) {
+        renderizarWidgetSubidas();
+    } else {
+        actualizarProgresoSubidaEnDom(item);
+    }
 }
 
-function finalizarCargaExitosa(videoUrl, thumbUrl, estadoGeneral, checklistCompletado) {
-    document.getElementById('m-state-uploading').classList.add('d-none');
-    document.getElementById('m-state-success').classList.remove('d-none');
-    document.getElementById('m-video-player').src = videoUrl;
-    setBotonesModalDisabled(false);
+function actualizarProgresoSubidaEnDom(item) {
+    const nodo = document.getElementById(`widget-subida-${item.id}`);
+    if (!nodo) {
+        renderizarWidgetSubidas();
+        return;
+    }
 
-    // 1. Actualizar miniatura y pastilla de video
-    const badgeContainer = document.getElementById(`badge-video-status-${salaActivaId}`);
+    const barra = nodo.querySelector('[data-subida-barra]');
+    const porcentaje = nodo.querySelector('[data-subida-porcentaje]');
+
+    if (barra) barra.style.width = `${item.porcentaje}%`;
+    if (porcentaje) porcentaje.innerText = `${item.porcentaje}%`;
+}
+
+function marcarSubidaConError(idSubida, mensaje, reintentable) {
+    if (!subidasEnCurso.has(idSubida)) return;
+
+    actualizarItemSubida(idSubida, { estado: 'error', mensaje: mensaje, reintentable: reintentable });
+    liberarSubidaActiva(idSubida);
+}
+
+function reintentarSubida(idSubida) {
+    const item = subidasEnCurso.get(idSubida);
+    if (!item || item.estado !== 'error') return;
+
+    iniciarSubida(idSubida);
+}
+
+function descartarSubida(idSubida) {
+    const item = subidasEnCurso.get(idSubida);
+    if (!item) return;
+
+    if (item.xhr) {
+        item.xhr.onload = null;
+        item.xhr.onerror = null;
+        try { item.xhr.abort(); } catch (e) {}
+    }
+
+    subidasEnCurso.delete(idSubida);
+
+    const posicionEnCola = colaEsperaSubidas.indexOf(idSubida);
+    if (posicionEnCola !== -1) colaEsperaSubidas.splice(posicionEnCola, 1);
+
+    liberarSubidaActiva(idSubida);
+    renderizarWidgetSubidas();
+}
+
+function alternarWidgetSubidas() {
+    widgetSubidasExpandido = !widgetSubidasExpandido;
+    renderizarWidgetSubidas();
+}
+
+function cerrarWidgetSubidas() {
+    // Mientras haya videos en cola o subiendo no se puede cerrar el panel
+    if (contarSubidasPendientes() > 0) {
+        mostrarToastMantencion(
+            'Hay subidas en curso. Espera a que terminen para cerrar el panel.',
+            'warning'
+        );
+        return;
+    }
+
+    subidasEnCurso.forEach(item => {
+        if (item.xhr) {
+            item.xhr.onload = null;
+            item.xhr.onerror = null;
+        }
+    });
+
+    subidasEnCurso.clear();
+    colaEsperaSubidas.length = 0;
+    widgetSubidasExpandido = false;
+    renderizarWidgetSubidas();
+}
+
+function htmlItemSubida(item) {
+    const esError = item.estado === 'error';
+    const esExitoso = item.estado === 'exitoso';
+    const esEnCola = item.estado === 'en_cola';
+
+    const icono = esExitoso ? '<i class="fas fa-check-circle text-success"></i>'
+        : esError ? '<i class="fas fa-exclamation-triangle text-danger"></i>'
+        : esEnCola ? '<i class="far fa-clock text-secondary"></i>'
+        : '<i class="fas fa-spinner fa-spin text-warning"></i>';
+
+    const colorBarra = esExitoso ? 'bg-success' : esError ? 'bg-danger' : 'bg-warning';
+
+    const etiquetaEstado = esExitoso ? 'Listo'
+        : esError ? 'Error'
+        : esEnCola ? 'En cola'
+        : item.estado === 'subiendo' ? `${item.porcentaje}%`
+        : '...';
+
+    const botones = [];
+    if (esError && item.reintentable) {
+        botones.push(`<button type="button" class="widget-subida-accion" data-subida-reintentar="${item.id}" title="Reintentar subida" aria-label="Reintentar subida"><i class="fas fa-redo-alt"></i></button>`);
+    }
+    if (esError || esExitoso) {
+        botones.push(`<button type="button" class="widget-subida-accion" data-subida-descartar="${item.id}" title="Quitar del panel" aria-label="Quitar del panel"><i class="fas fa-times"></i></button>`);
+    }
+
+    const mensajeHtml = (item.mensaje && !esExitoso)
+        ? `<div class="widget-subida-mensaje" data-subida-mensaje>${escaparHtml(item.mensaje)}</div>`
+        : '';
+
+    return `
+        <div class="widget-subida-item ${esError ? 'widget-subida-item-error' : ''}" id="widget-subida-${item.id}">
+            <div class="widget-subida-fila">
+                <span class="widget-subida-nombre">${icono} ${escaparHtml(item.nombreSala)}</span>
+                <span class="widget-subida-porcentaje" data-subida-porcentaje>${etiquetaEstado}</span>
+                ${botones.join('')}
+            </div>
+            <div class="widget-subida-progreso">
+                <div class="widget-subida-barra ${colorBarra}" data-subida-barra style="width: ${esExitoso ? 100 : item.porcentaje}%"></div>
+            </div>
+            ${mensajeHtml}
+        </div>
+    `;
+}
+
+function renderizarWidgetSubidas() {
+    const widget = document.getElementById('widget-subidas');
+    if (!widget) return;
+
+    const items = Array.from(subidasEnCurso.values());
+    widget.classList.toggle('d-none', items.length === 0);
+    // Reserva espacio al final de la pagina para que el widget fijo no tape contenido
+    document.body.classList.toggle('con-widget-subidas', items.length > 0);
+    if (items.length === 0) {
+        liberarWakelockSubidas();
+        return;
+    }
+
+    const activas = items.filter(item => item.estado !== 'exitoso' && item.estado !== 'error').length;
+    const conError = items.filter(item => item.estado === 'error').length;
+    const listas = items.filter(item => item.estado === 'exitoso').length;
+
+    // La pantalla permanece encendida solo mientras quede algo por subir
+    if (activas > 0) {
+        activarWakelockSubidas();
+    } else {
+        liberarWakelockSubidas();
+    }
+
+    let titulo = `Subiendo videos (${activas})`;
+    if (activas === 0 && conError > 0) titulo = `Subidas con error (${conError})`;
+    else if (activas === 0) titulo = `Videos subidos (${listas})`;
+
+    document.getElementById('widget-subidas-titulo').innerText = titulo;
+
+    // El botón de cerrar solo se habilita cuando ya no queda nada subiendo ni en cola
+    const botonCerrar = document.getElementById('widget-subidas-cerrar');
+    const haySubidasPendientes = contarSubidasPendientes() > 0;
+    botonCerrar.disabled = haySubidasPendientes;
+    const accionCerrar = haySubidasPendientes
+        ? 'Espera a que terminen las subidas para cerrar el panel'
+        : 'Cerrar panel de subidas';
+    botonCerrar.setAttribute('title', accionCerrar);
+    botonCerrar.setAttribute('aria-label', accionCerrar);
+
+    // El pie con el chevron solo aparece cuando hay más de 2 subidas
+    const hayMasDeDosSubidas = items.length > MAX_SUBIDAS_VISIBLES_CONTRAIDO;
+    if (!hayMasDeDosSubidas) widgetSubidasExpandido = false;
+
+    const pie = document.getElementById('widget-subidas-pie');
+    pie.classList.toggle('d-none', !hayMasDeDosSubidas);
+
+    const botonToggle = document.getElementById('widget-subidas-toggle');
+    botonToggle.classList.toggle('collapsed', !widgetSubidasExpandido);
+    const accionToggle = widgetSubidasExpandido ? 'Contraer' : 'Expandir';
+    botonToggle.setAttribute('title', accionToggle);
+    botonToggle.setAttribute('aria-label', accionToggle);
+
+    const cantidadVisible = widgetSubidasExpandido ? items.length : MAX_SUBIDAS_VISIBLES_CONTRAIDO;
+    const itemsVisibles = items.slice(0, cantidadVisible);
+    const subidasOcultas = items.length - itemsVisibles.length;
+
+    document.getElementById('widget-subidas-restantes').innerText = widgetSubidasExpandido
+        ? 'Mostrar menos'
+        : `y ${subidasOcultas} subida(s) más...`;
+
+    document.getElementById('widget-subidas-lista').innerHTML =
+        itemsVisibles.map(htmlItemSubida).join('');
+}
+
+function finalizarSubidaExitosa(idSubida, videoUrl, thumbUrl, estadoGeneral, checklistCompletado) {
+    const item = subidasEnCurso.get(idSubida);
+    if (!item) return;
+
+    actualizarItemSubida(idSubida, { estado: 'exitoso', porcentaje: 100, mensaje: '', reintentable: false });
+
+    // 1. Actualizar miniatura y pastilla de video en la tarjeta
+    const badgeContainer = document.getElementById(`badge-video-status-${item.salaId}`);
     if (badgeContainer) {
         let miniaturaHtml = '';
         if (thumbUrl) {
@@ -1041,24 +1575,37 @@ function finalizarCargaExitosa(videoUrl, thumbUrl, estadoGeneral, checklistCompl
         `;
     }
 
-    // 2. Actualizar estilo del botón de video en la tarjeta
-    const btnVideo = document.getElementById(`btn-video-sala-${salaActivaId}`);
-    if (btnVideo) {
-        btnVideo.className = 'btn btn-sm btn-light border text-success';
-        const nombreSala = document.getElementById('modal-sala-nombre').innerText;
-        btnVideo.setAttribute('onclick', `abrirModalEvidencia('${salaActivaId}', '${nombreSala}', '${videoUrl}')`);
+    // 2. Actualizar estilo y acción del botón de video en la tarjeta
+    const botonVideo = document.getElementById(`btn-video-sala-${item.salaId}`);
+    if (botonVideo) {
+        botonVideo.className = 'btn btn-sm btn-light border text-success';
+        const nombreSalaSeguro = String(item.nombreSala).replace(/'/g, "\\'");
+        botonVideo.setAttribute('onclick', `abrirModalEvidencia('${item.salaId}', '${nombreSalaSeguro}', '${videoUrl}')`);
     }
 
     // 3. Actualizar borde de la tarjeta y badge de estado general
-    actualizarTarjetaSala(salaActivaId, estadoGeneral, checklistCompletado, true);
+    actualizarTarjetaSala(item.salaId, estadoGeneral, checklistCompletado, true);
+
+    liberarSubidaActiva(idSubida);
 }
 
-function mostrarErrorModal(msg) {
-    document.getElementById('m-state-uploading').classList.add('d-none');
-    document.getElementById('m-state-error').classList.remove('d-none');
-    document.getElementById('m-error-desc').innerText = msg;
-    setBotonesModalDisabled(false);
-}
+document.addEventListener('DOMContentLoaded', function () {
+    const listaSubidas = document.getElementById('widget-subidas-lista');
+    if (!listaSubidas) return;
+
+    listaSubidas.addEventListener('click', function(evento) {
+        const botonReintentar = evento.target.closest('[data-subida-reintentar]');
+        if (botonReintentar) {
+            reintentarSubida(Number(botonReintentar.dataset.subidaReintentar));
+            return;
+        }
+
+        const botonDescartar = evento.target.closest('[data-subida-descartar]');
+        if (botonDescartar) {
+            descartarSubida(Number(botonDescartar.dataset.subidaDescartar));
+        }
+    });
+});
 
 async function asociarUrlASala(salaId, url, thumbnailBlob) {
     const csrftoken = getCookie('csrftoken');
